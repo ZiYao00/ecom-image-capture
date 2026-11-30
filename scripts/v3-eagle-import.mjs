@@ -2,7 +2,8 @@
 // PREVENTS duplicate item_add: write an intent before any official API mutation.
 import {existsSync,statSync} from 'node:fs';
 import {requestEagle,eagleFailureDetails} from './eagle-request.mjs';
-import {openFingerprintDatabase,inspectIndexedItem,chooseExactMatch,sha256File} from './v3-fingerprint.mjs';
+import {openFingerprintDatabase,inspectIndexedItem,chooseExactMatch,sha256File,findVisibleEagleItem,commitVerifiedIndexRows} from './v3-fingerprint.mjs';
+import {validateHistoricalExclusion} from './historical-source-evidence.mjs';
 import {prefetchOriginalRepresentation,validateOriginalRepresentation,saveCacheFile} from './v3-prefetch.mjs';
 import {createJob,createStoredJob,recordJobEvent,acquireLibraryLock,maySubmitSlot,loadJob,assertNoWriteResume} from './v3-job-state.mjs';
 import {inspectPartialJournal,protectedSlots,proveProtectedSlot} from './v3-recovery-core.mjs';
@@ -35,30 +36,69 @@ export async function eagleV2AddFromPath(image,{baseUrl='http://127.0.0.1:41595'
   return id;
 }
 
-export async function validateEagleCandidate(candidate,{getById,libraryPath,expectedSha,folderId}) {
+const foldersOf=item=>Array.isArray(item?.folders)?[...new Set(item.folders)].sort():null;
+function sameVisibleMetadata(a,b){
+  const af=foldersOf(a),bf=foldersOf(b);
+  return !!a&&!!b&&a.id===b.id&&a.isDeleted!==true&&b.isDeleted!==true&&
+    a.name===b.name&&a.width===b.width&&a.height===b.height&&
+    String(a.ext||'').toLowerCase()===String(b.ext||'').toLowerCase()&&
+    af!==null&&bf!==null&&JSON.stringify(af)===JSON.stringify(bf);
+}
+// Two independent evidence sources: exact ID lookup and visible-list
+// membership without an ID filter. The physical hash is necessary, not sufficient.
+async function readVisibleProof(id,{getById,libraryPath,expectedSha,folderId=null,
+  getVisibleItem=findVisibleEagleItem,preserveFolders=[],preserveName=null,item=null}){
+  item=item||await getById(id);
+  const folders=foldersOf(item);
+  if(!item||item.id!==id||item.isDeleted===true||folders===null||
+     (folderId&&!folders.includes(folderId))||preserveFolders.some(f=>!folders.includes(f))||
+     (preserveName!==null&&item.name!==preserveName))return null;
+  const primary=folderId||folders[0]||null;
+  const visible=await getVisibleItem(id,{folderId:primary});
+  if(!sameVisibleMetadata(item,visible)|| (primary&&!visible.folders.includes(primary)))return null;
+  // Reuse must not silently remove any previous folder association.
+  for(const f of new Set(preserveFolders)){
+    if(f===primary)continue;
+    const old=await getVisibleItem(id,{folderId:f});
+    if(!sameVisibleMetadata(item,old)||!old.folders.includes(f))return null;
+  }
+  const physical=await inspectIndexedItem(libraryPath,visible);
+  return physical?.sha256===expectedSha&&physical.name===visible.name&&physical.ext===String(visible.ext).toLowerCase()?{...physical,verified:true}:null;
+}
+export async function validateEagleCandidate(candidate,{getById,libraryPath,expectedSha,folderId,getVisibleItem=findVisibleEagleItem}) {
   if(!candidate?.id||candidate.sha256!==expectedSha)return null;
   const item=await getById(candidate.id);
-  if(!item||item.isDeleted===true)return null;
-  const physical=await inspectIndexedItem(libraryPath,item);
-  if(!physical||physical.sha256!==expectedSha)return null;
-  return {...physical,verified:true,folders:item.folders||[],targetFolderId:folderId};
+  if(!item)return null;
+  const proof=await readVisibleProof(candidate.id,{getById,libraryPath,expectedSha,
+    folderId:item.folders?.includes(folderId)?folderId:null,getVisibleItem,item});
+  return proof?{...proof,targetFolderId:folderId}:null;
 }
 
-export async function verifyEagleById(id,{getById,libraryPath,expectedSha,folderId,delays=[0,400,1000,2300]}) {
+export async function verifyEagleById(id,{getById,libraryPath,expectedSha,folderId,
+  getVisibleItem=findVisibleEagleItem,checkLibrary=null,expectedTotal=null,preserveFolders=[],preserveName=null,
+  delays=[0,200,400,1000,2300]}) {
+  if(expectedTotal!==null&&(typeof checkLibrary!=='function'||!Number.isInteger(expectedTotal)||expectedTotal<0))
+    throw Error('Missing Eagle visible count confirmation');
+  let last=null,countMismatch=false;
   for(const delay of delays){
     if(delay)await pause(delay);
-    const item=await getById(id);
-    if(!item||item.isDeleted===true||!item.folders?.includes(folderId))continue;
-    const physical=await inspectIndexedItem(libraryPath,item);
-    if(physical?.sha256===expectedSha)return {...physical,verified:true};
+    const proof=await readVisibleProof(id,{getById,libraryPath,expectedSha,folderId,getVisibleItem,preserveFolders,preserveName});
+    if(!proof){last=null;continue}
+    if(expectedTotal!==null&&await checkLibrary()!==expectedTotal){
+      countMismatch=true;last=null;continue;
+    }
+    const signature=JSON.stringify([proof.id,proof.sha256,proof.signature,foldersOf(proof)]);
+    if(signature===last)return {...proof,confirmation:{visibleMembership:true,stableReads:2,visibleTotal:expectedTotal}};
+    last=signature;
   }
+  if(countMismatch)throw Error('Eagle library changed since fingerprint indexing during confirmation; no retry');
   return null;
 }
 
-export async function resolveV3ExactMatch({index,sha256,folderId,getById,libraryPath}) {
+export async function resolveV3ExactMatch({index,sha256,folderId,getById,libraryPath,getVisibleItem=findVisibleEagleItem}) {
   const rows=index.lookup(sha256),checked=[];
   for(const candidate of rows){
-    const proof=await validateEagleCandidate(candidate,{getById,libraryPath,expectedSha:sha256,folderId});
+    const proof=await validateEagleCandidate(candidate,{getById,libraryPath,expectedSha:sha256,folderId,getVisibleItem});
     if(proof)checked.push(proof);
   }
   if(rows.length&&checked.length===0)
@@ -67,12 +107,14 @@ export async function resolveV3ExactMatch({index,sha256,folderId,getById,library
 }
 
 export async function processV3ImportedImages({root,productId,url,images,libraryPath,folderIds,
-  indexPath,getById=eagleV2GetById,importLocal=eagleV2AddFromPath,
-  linkFolders,fetchImage=prefetchOriginalRepresentation,checkLibrary=null,checkInventory=null,refreshInventory=null,
+  indexPath,getById=eagleV2GetById,importLocal=eagleV2AddFromPath,getVisibleItem=findVisibleEagleItem,
+  verificationDelays=undefined,linkFolders,fetchImage=(sourceUrl)=>prefetchOriginalRepresentation(sourceUrl),checkLibrary=null,checkInventory=null,refreshInventory=null,
   resumeNoWrite=false,resumePartial=false,legacyPlan=null,checkOnly=false}={}){
   if(!root||!libraryPath||!url||!Array.isArray(images)||!images.length||
      !folderIds?.main||!folderIds?.detail||typeof linkFolders!=='function')
     throw Error('Incomplete V3 import dependencies');
+  if(getById!==eagleV2GetById&&getVisibleItem===findVisibleEagleItem)
+    throw Error('Custom Eagle ID reader requires an independent visible-member reader');
   const index=await openFingerprintDatabase(indexPath,{libraryPath});
   const out=[];
   let job=null;
@@ -98,10 +140,24 @@ export async function processV3ImportedImages({root,productId,url,images,library
       if(!checkOnly)createStoredJob(root,job); // Refuse existing jobs instead of overwriting history.
     }
     const protectedMap=recoveryMode?protectedSlots(images,legacyPlan,journalProofs):new Map();
+    const exclusions=new Map();
+    for(const p of legacyPlan?.exclusions||[]){
+      const k=p.category+':'+p.order,slot=job.slots.find(s=>s.category+':'+s.order===k);
+      if(!slot||exclusions.has(k)||legacyPlan.sourceEvidenceSha256!==p.evidenceSha256||
+         protectedMap.get(k)?.kind!=='historical_uncertain'||slot.itemId||slot.sha256||slot.verified||slot.acknowledged||
+         slot.submitIntentRecorded||!['planned','excluded_noncontent'].includes(slot.state)||typeof checkInventory!=='function')
+        throw Error('Historical non-content slot cannot be independently excluded');
+      validateHistoricalExclusion(slot,p);exclusions.set(k,p);
+    }
     const verifiedProtected=new Map();
+    const checkExclusions=()=>{
+      for(const p of exclusions.values())if(index.inventory().some(row=>row.name===p.name))
+        throw Error('Historical non-content slot has an existing physical name; inspect before exclusion: '+p.name);
+    };
     async function prove(slot,proof){
       return proveProtectedSlot({slot,proof,index,folderId:folderIds[slot.category],
-        getById,libraryPath,verifyById:verifyEagleById,validateCandidate:validateEagleCandidate});
+        getById,libraryPath,getVisibleItem,checkLibrary,expectedTotal:expectedLibraryTotal,
+        delays:verificationDelays,verifyById:verifyEagleById});
     }
     async function guardInventory({allowRefresh=false}={}){
       const check=async()=>{
@@ -125,18 +181,19 @@ export async function processV3ImportedImages({root,productId,url,images,library
       }
     }
     if(checkOnly){
-      await guardInventory();
-      const evidence=[];
+      await guardInventory();checkExclusions();
+      const evidence=[],blocked=[];
       for(const slot of job.slots){
-        const proof=protectedMap.get(slot.category+':'+slot.order);
-        if(!proof)continue;
+        const key=slot.category+':'+slot.order,proof=protectedMap.get(key);
+        if(exclusions.has(key)||!proof)continue;
+        try{
         let digest;
         if(slot.cachePath){
           if(!existsSync(slot.cachePath)||!slot.sha256||statSync(slot.cachePath).size!==slot.bytes||
              await sha256File(slot.cachePath)!==slot.sha256)throw Error('Protected cache changed: '+slot.name);
           digest=slot.sha256;
         }else{
-          const bytes=await fetchImage(slot.url);
+          const bytes=await fetchImage(slot.url,slot);
           const repr=bytes.representation||validateOriginalRepresentation(slot.url,bytes.ext);
           if(repr.status==='representation_changed'||(slot.sha256&&slot.sha256!==bytes.sha256))
             throw Error('Protected source representation/hash changed: '+slot.name);
@@ -144,15 +201,23 @@ export async function processV3ImportedImages({root,productId,url,images,library
         }
         const found=await prove({...slot,sha256:digest},proof);
         evidence.push({name:slot.name,itemId:found.id,sha256:found.sha256,kind:proof.kind});
+        }catch(e){if(!legacyPlan?.sourceEvidenceSha256)throw e;blocked.push({name:slot.name,kind:proof.kind,error:String(e.message||e)});}
       }
-      await guardInventory();
-      return {status:'ready_partial_recovery',protected:evidence.length,
-        pending:job.slots.length-evidence.length,evidence,eagleWrites:0};
+      await guardInventory();checkExclusions();
+      return {status:blocked.length?'needs_read_only_review':'ready_partial_recovery',protected:evidence.length,
+        pending:job.slots.length-protectedMap.size,excluded:exclusions.size,exclusions:[...exclusions.values()],
+        evidence,blocked,eagleWrites:0};
     }
-    // Prefetch ALL originals before the first irreversible Eagle write.
+    if(exclusions.size){await guardInventory();checkExclusions();}
+    // Prefetch ALL effective content originals before the first irreversible Eagle write.
     // A zero-write recovery may reuse exact verified cache bytes; no Eagle writes are repeated.
     for(const slot of job.slots){
       const key=slot.category+':'+slot.order,protectedSlot=protectedMap.has(key);
+      if(exclusions.has(key)){
+        if(slot.state==='planned')recordJobEvent(root,job,{slotKey:key,state:'excluded_noncontent',
+          event:'historical_noncontent_delivery_excluded',metadata:{exclusion:exclusions.get(key)}});
+        continue;
+      }
       try{
         if(recoveryMode&&slot.cachePath){
           if(!existsSync(slot.cachePath)||!slot.sha256||statSync(slot.cachePath).size!==slot.bytes||
@@ -172,14 +237,14 @@ export async function processV3ImportedImages({root,productId,url,images,library
               metadata:{state:'prefetched',error:null}});
           continue;
         }
-        const bytes=await fetchImage(slot.url);
+        const bytes=await fetchImage(slot.url,slot);
         const repr=bytes.representation||validateOriginalRepresentation(slot.url,bytes.ext);
         if(repr.status==='representation_changed')throw Error('CDN returned a different file representation');
         if(slot.sha256&&slot.sha256!==bytes.sha256)
           throw Error('CDN source hash changed from previously verified value');
         const cachePath=saveCacheFile(root,productId,slot,bytes);
         const metadata={sha256:bytes.sha256,cachePath,bytes:bytes.size,ext:bytes.ext,error:null,
-          ...(repr.status==='server_encoded_differently'?{representationDeviation:repr}:{})};
+          ...(['server_encoded_differently','browser_served_differently'].includes(repr.status)?{representationDeviation:repr}:{})};
         if(recoveryMode&&protectedSlot&&slot.state!=='planned'){
           // Preserve all old write/verification states; refresh only proven immutable source evidence.
           recordJobEvent(root,job,{slotKey:key,event:'protected_source_verified',metadata});
@@ -204,9 +269,10 @@ export async function processV3ImportedImages({root,productId,url,images,library
     // Verify the full inventory and every previously submitted slot BEFORE any new write.
     // Even an unresolved historical/uncertain slot stops the entire product.
     if(checkInventory||recoveryMode)await guardInventory({allowRefresh:true});
+    checkExclusions();
     for(const slot of job.slots){
       const key=slot.category+':'+slot.order,proof=protectedMap.get(key);
-      if(!proof)continue;
+      if(!proof||exclusions.has(key))continue;
       try{
         const found=await prove(slot,proof);
         const resolution=slot.resolution==='reused'||found.name!==slot.name?'reused':'imported';
@@ -215,7 +281,9 @@ export async function processV3ImportedImages({root,productId,url,images,library
             metadata:{itemId:found.id,resolution}});
         if(slot.state!=='verified')
           recordJobEvent(root,job,{slotKey:key,state:'verified',event:'protected_item_verified',
-            metadata:{itemId:found.id,sha256:found.sha256,resolution,error:null}});
+            metadata:{itemId:found.id,sha256:found.sha256,resolution,error:null,
+              acknowledgedItemId:slot.acknowledgedItemId||proof.acknowledgedItemId||null,
+              confirmation:found.confirmation}});
         verifiedProtected.set(key,{...slot,verified:true,itemId:found.id,eagleName:found.name,
           filePath:found.filePath,sha256:found.sha256,resolution,
           savedWidth:found.width,savedHeight:found.height,ext:found.ext});
@@ -227,6 +295,11 @@ export async function processV3ImportedImages({root,productId,url,images,library
     }
     for(const slot of job.slots){
       const key=slot.category+':'+slot.order;
+      if(exclusions.has(key)){
+        if(slot.state!=='excluded_noncontent'||JSON.stringify(slot.exclusion)!==JSON.stringify(exclusions.get(key)))
+          throw Error('Historical non-content decision was not durably recorded');
+        out.push({...slot,verified:false,itemId:null,sha256:null,resolution:'excluded_noncontent'});continue;
+      }
       if(verifiedProtected.has(key)){out.push(verifiedProtected.get(key));continue}
       const release=acquireLibraryLock(root,libraryPath);
       const folderId=folderIds[slot.category];
@@ -234,7 +307,7 @@ export async function processV3ImportedImages({root,productId,url,images,library
         if(index.info().activeGeneration!==activeGeneration)throw Error('Eagle fingerprint generation changed during operation');
         const actualCount=await checkLibrary();
         if(actualCount!==expectedLibraryTotal)throw Error('Eagle library changed since fingerprint indexing; safely stop before any new item_add');
-        const match=await resolveV3ExactMatch({index,sha256:slot.sha256,folderId,getById,libraryPath});
+        const match=await resolveV3ExactMatch({index,sha256:slot.sha256,folderId,getById,libraryPath,getVisibleItem});
         if(match){
           recordJobEvent(root,job,{slotKey:key,state:'matched',event:'exact_eagle_bytes_matched',
             metadata:{itemId:match.id,resolution:'reused'}});
@@ -243,10 +316,13 @@ export async function processV3ImportedImages({root,productId,url,images,library
               metadata:{itemId:match.id}});
             await linkFolders([match.id],[folderId]);
           }
-          const verified=await verifyEagleById(match.id,{getById,libraryPath,expectedSha:slot.sha256,folderId});
+          const verified=await verifyEagleById(match.id,{getById,libraryPath,expectedSha:slot.sha256,folderId,getVisibleItem,
+            checkLibrary,expectedTotal:expectedLibraryTotal,preserveFolders:match.folders,preserveName:match.name,delays:verificationDelays});
           if(!verified)throw Error('Eagle folder link outcome uncertain; never retry link blindly');
+          if(index.info().activeGeneration!==activeGeneration)throw Error('Eagle fingerprint generation changed during confirmation');
+          commitVerifiedIndexRows(index,[verified],expectedLibraryTotal);
           recordJobEvent(root,job,{slotKey:key,state:'verified',event:'reuse_physical_verified',
-            metadata:{itemId:verified.id,sha256:verified.sha256,resolution:'reused'}});
+            metadata:{itemId:verified.id,sha256:verified.sha256,resolution:'reused',confirmation:verified.confirmation}});
           out.push({...slot,verified:true,itemId:verified.id,eagleName:verified.name,
             filePath:verified.filePath,sha256:verified.sha256,resolution:'reused',
             savedWidth:verified.width,savedHeight:verified.height,ext:verified.ext});
@@ -256,14 +332,18 @@ export async function processV3ImportedImages({root,productId,url,images,library
             event:'single_eagle_import_submitting',metadata:{submitIntentRecorded:true}});
           const id=await importLocal({path:slot.cachePath,name:slot.name,folder:folderId,website:url});
           recordJobEvent(root,job,{slotKey:key,state:'import_acknowledged',event:'single_eagle_import_acknowledged',
-            metadata:{itemId:id}});
-          const verified=await verifyEagleById(id,{getById,libraryPath,expectedSha:slot.sha256,folderId});
-          if(!verified)throw Error('Eagle import accepted but physical file/folder unverified; no retry');
-          index.upsertVerified(verified);
+            metadata:{itemId:id,acknowledgedItemId:id}});
+          // Do not reinterpret a different existing ID as a new import. A late
+          // duplicate decision is reconciled read-only from the durable journal.
+          if(index.hasItemId(id))throw Error('Eagle returned an existing ID for new import; read-only reconciliation required');
+          const verified=await verifyEagleById(id,{getById,libraryPath,expectedSha:slot.sha256,folderId,getVisibleItem,
+            checkLibrary,expectedTotal:expectedLibraryTotal+1,delays:verificationDelays});
+          if(!verified)throw Error('Eagle import accepted but visible member/physical proof unverified; no retry');
+          if(index.info().activeGeneration!==activeGeneration)throw Error('Eagle fingerprint generation changed during confirmation');
+          commitVerifiedIndexRows(index,[verified],expectedLibraryTotal+1);
           expectedLibraryTotal++;
-          index.setLibraryItemTotal(expectedLibraryTotal);
           recordJobEvent(root,job,{slotKey:key,state:'verified',event:'single_eagle_import_verified',
-            metadata:{itemId:id,sha256:verified.sha256,resolution:'imported'}});
+            metadata:{itemId:id,acknowledgedItemId:id,sha256:verified.sha256,resolution:'imported',confirmation:verified.confirmation}});
           out.push({...slot,verified:true,itemId:id,eagleName:verified.name,
             filePath:verified.filePath,sha256:verified.sha256,resolution:'imported',
             savedWidth:verified.width,savedHeight:verified.height,ext:verified.ext});
@@ -275,8 +355,11 @@ export async function processV3ImportedImages({root,productId,url,images,library
         throw Error('V3 stop with journal; '+slot.name+': '+error.message);
       }finally{release()}
     }
+    // Full identity/signature reconciliation once per product, not per image.
+    // Any drift blocks publishing a complete product map.
+    await guardInventory();checkExclusions();
     job.state='verified';
-    recordJobEvent(root,job,{event:'all_slots_physically_verified'});
+    recordJobEvent(root,job,{event:exclusions.size?'effective_content_slots_verified':'all_slots_physically_verified',metadata:{excluded:exclusions.size}});
     return {status:'verified',job,images:out};
   }finally{index.close()}
 }

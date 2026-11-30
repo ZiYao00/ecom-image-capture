@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync,mkdirSync,statSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {modeWidth,resizedHeight,partitionImages,naturalImageFiles,stitchImages,probe} from '../scripts/stitch-core.mjs';
+import {modeWidth,resizedHeight,partitionImages,naturalImageFiles,stitchImages,probe,runProbeWithRetry} from '../scripts/stitch-core.mjs';
 
 const dir=resolve('data/stitch-tests/synthetic-fixtures');
 const output=resolve('data/stitch-tests/synthetic-results');
@@ -95,4 +95,12 @@ test('no ffmpeg is an explicit stand-alone error without touching capture flow',
  }finally{
   if(saved===undefined)delete process.env.STITCH_FFMPEG;else process.env.STITCH_FFMPEG=saved;
  }
+});
+
+test('FFprobe timeout retries once with bounded budget, non-timeout errors never retry',()=>{
+ const timeout=Object.assign(Error('read-only timeout'),{code:'ETIMEDOUT'}),times=[];
+ const output=runProbeWithRetry((exe,args,o)=>{times.push(o.timeout);if(times.length===1)throw timeout;return 'ok';},'ffprobe',[]);
+ assert.equal(output,'ok');assert.deepEqual(times,[15000,30000]);
+ let calls=0;assert.throws(()=>runProbeWithRetry(()=>{calls++;throw timeout},'ffprobe',[]),/timeout/);assert.equal(calls,2);
+ calls=0;assert.throws(()=>runProbeWithRetry(()=>{calls++;throw Object.assign(Error('invalid input'),{code:'EINVAL'})},'ffprobe',[]),/invalid input/);assert.equal(calls,1);
 });

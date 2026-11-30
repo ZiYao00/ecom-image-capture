@@ -4,8 +4,8 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {listWebApiItems,makeIndexRows,openFingerprintDatabase,chooseExactMatch,visibleEagleItemCount,syncV3StitchPartsToIndex,refreshFingerprintIndex,assertFingerprintInventory} from '../scripts/v3-fingerprint.mjs';
-import {BROWSER_IMAGE_HEADERS,fetchOriginalBytes,validateOriginalRepresentation,saveCacheFile,prefetchOriginalRepresentation} from '../scripts/v3-prefetch.mjs';
+import {listWebApiItems,findVisibleEagleItem,commitVerifiedIndexRows,makeIndexRows,openFingerprintDatabase,chooseExactMatch,visibleEagleItemCount,syncV3StitchPartsToIndex,refreshFingerprintIndex,assertFingerprintInventory} from '../scripts/v3-fingerprint.mjs';
+import {BROWSER_IMAGE_HEADERS,fetchOriginalBytes,validateOriginalRepresentation,saveCacheFile,prefetchOriginalRepresentation,preflightSourceMetadata,isLocalSourceMetadataFailure} from '../scripts/v3-prefetch.mjs';
 import {nextState,maySubmitSlot,needsOnlyReadback,createJob,createStoredJob,recordJobEvent,loadJob,acquireLibraryLock} from '../scripts/v3-job-state.mjs';
 import {resolveV3ExactMatch,eagleV2GetById,eagleV2AddFromPath} from '../scripts/v3-eagle-import.mjs';
 
@@ -120,10 +120,10 @@ sqliteTest('V3 indexes newly stitched output exactly once and adjusts visible co
   const root=fakeRoot(), item=fixture(root),indexPath=join(root,'v3-index.sqlite');
   const db=await openFingerprintDatabase(indexPath,{libraryPath:root});
   db.writeGeneration([],{libraryItemTotal:0});db.close();
-  const parts=[{id:item.id,sha256:sha(jpg),width:item.width,height:item.height}];
+  const parts=[{id:item.id,sha256:sha(jpg),width:item.width,height:item.height,folderId:item.folders[0]}];
   const result=await syncV3StitchPartsToIndex({
     indexPath,libraryPath:root,parts,getById:async id=>id===item.id?item:null,
-    getLiveCount:async()=>1});
+    getLiveCount:async()=>1,listItems:async()=>({total:1,items:[item]})});
   assert.equal(result.status,'synced');
   assert.equal(result.added,1);
   const check=await openFingerprintDatabase(indexPath,{libraryPath:root});
@@ -154,12 +154,12 @@ test('V3 resolved identity requires Web API and physical byte verification',asyn
   const root=fakeRoot(),item=fixture(root);
   const found=await resolveV3ExactMatch({
     index:{lookup:()=>[{id,sha256:sha(jpg)}]},sha256:sha(jpg),folderId:'FOLDER',
-    getById:async requested=>requested===id?item:null,libraryPath:root
+    getById:async requested=>requested===id?item:null,getVisibleItem:async requested=>requested===id?item:null,libraryPath:root
   });
   assert.equal(found.id,id);assert.equal(found.verified,true);
   await assert.rejects(()=>resolveV3ExactMatch({
     index:{lookup:()=>[{id,sha256:sha(jpg)}]},sha256:sha(jpg),folderId:'FOLDER',
-    getById:async()=>({...item,width:21}),libraryPath:root
+    getById:async()=>({...item,width:21}),getVisibleItem:async()=>item,libraryPath:root
   }),/never reimport same bytes/);
 });
 test('V3 Web API add is single attempt, and requires a real returned ID',async()=>{
@@ -217,4 +217,91 @@ sqliteTest('old index signatures require rehash and folder-only changes do not r
    const next=await refreshFingerprintIndex(db,root,{listItems});assert.equal(next.hashed,0);assert.equal(next.reused,1);
    assert.deepEqual(db.inventory()[0].folders,['NEW_FOLDER']);
  }finally{db.close();}
+});
+
+const headSlots=[
+ {name:'main-001',category:'main',order:1,url:'https://img.alicdn.com/imgextra/fixture-a.jpg'},
+ {name:'detail-001',category:'detail',order:1,url:'https://img.alicdn.com/imgextra/fixture-b.jpg'}
+];
+const headResponse=(status,mime='image/jpeg',length='102598')=>({status,
+ headers:{get:key=>key==='content-type'?mime:key==='content-length'?length:null},
+ get body(){throw Error('metadata probe must not access body')},
+ arrayBuffer(){throw Error('metadata probe must not read body')}});
+test('HEAD metadata probe performs no body reads and distinguishes 404 from valid source',async()=>{
+ const calls=[];
+ const report=await preflightSourceMetadata(headSlots,{fetchFn:async(url,args)=>{
+   calls.push({url,method:args.method,redirect:args.redirect});
+   return url.endsWith('fixture-b.jpg')?headResponse(404,'image/gif','49'):headResponse(200);
+ }});
+ assert.equal(report.status,'local_unavailable');assert.equal(report.bodyDownloaded,false);
+ assert.equal(report.reachable,1);assert.equal(report.unavailable,1);
+ assert.equal(report.rows[1].httpStatus,404);assert.equal(report.rows[1].contentLength,49);
+ assert.ok(isLocalSourceMetadataFailure(report));
+ assert.equal(calls.length,2);assert.ok(calls.every(x=>x.method==='HEAD'&&x.redirect==='error'));
+ assert.equal(report.rows[1].sha256,undefined);
+});
+test('HEAD success is metadata_ready only, and identical URLs are requested once',async()=>{
+ let calls=0;
+ const slots=[headSlots[0],{...headSlots[1],url:headSlots[0].url}];
+ const report=await preflightSourceMetadata(slots,{fetchFn:async()=>{calls++;return headResponse(200)}});
+ assert.equal(report.status,'metadata_ready');assert.equal(report.reachable,2);assert.equal(calls,1);
+ assert.equal(isLocalSourceMetadataFailure(report),false);
+});
+test('shared, ambiguous or cross-origin failures never authorize local continuation',async()=>{
+ for(const bad of [403,429,500,405,302,200]){
+  const report=await preflightSourceMetadata(headSlots,{fetchFn:async u=>u===headSlots[0].url?headResponse(200):headResponse(bad,'text/html','20')});
+  assert.equal(report.status,'needs_review');assert.equal(isLocalSourceMetadataFailure(report),false);
+ }
+ const all404=await preflightSourceMetadata(headSlots,{fetchFn:async()=>headResponse(404)});
+ assert.equal(all404.status,'needs_review');
+ const separate=[headSlots[0],{...headSlots[1],url:'https://gw.alicdn.com/imgextra/fixture-b.jpg'}];
+ assert.equal((await preflightSourceMetadata(separate,{fetchFn:async u=>headResponse(u.includes('gw.')?404:200)})).status,'needs_review');
+ const failed=await preflightSourceMetadata(headSlots,{fetchFn:async u=>{if(u===headSlots[1].url)throw Error('timeout');return headResponse(200)}});
+ assert.equal(failed.status,'needs_review');assert.equal(failed.unknown,1);
+});
+test('HEAD report cannot turn incomplete or inconsistent evidence into a local failure',async()=>{
+ const report=await preflightSourceMetadata(headSlots,{fetchFn:async u=>headResponse(u===headSlots[0].url?200:404)});
+ assert.equal(isLocalSourceMetadataFailure({...report,rows:report.rows.slice(0,1)}),false);
+ assert.equal(isLocalSourceMetadataFailure({...report,bodyDownloaded:true}),false);
+ const wrong=structuredClone(report);wrong.rows[1].httpStatus=500;
+ assert.equal(isLocalSourceMetadataFailure(wrong),false);
+ await assert.rejects(()=>preflightSourceMetadata([{...headSlots[0],url:'https://example.com/x.jpg'}]),/Invalid metadata/);
+ let calls=0;const many=Array.from({length:513},(_,i)=>({...headSlots[0],name:'m'+i,order:i+1}));
+ assert.equal((await preflightSourceMetadata(many,{fetchFn:async()=>{calls++;return headResponse(200)}})).status,'needs_review');
+ assert.equal(calls,0);
+});
+
+test('folder-visible pagination uses the folder filter, not direct item ID lookup',async()=>{
+  const root=fakeRoot(),item=fixture(root,{folder:'FOLDER123'});
+  const second={...item,id:'SECONDITEM1234'};
+  const requests=[];
+  const listItems=opts=>listWebApiItems({...opts,pageSize:1,fetchFn:async(url,args)=>{
+    const query=JSON.parse(args.body);requests.push(query);
+    assert.equal(args.method,'POST');assert.deepEqual(query.folders,['FOLDER123']);
+    assert.equal(Object.hasOwn(query,'id'),false);assert.equal(Object.hasOwn(query,'ids'),false);
+    const data=query.offset===0?[second]:query.offset===1?[item]:[];
+    return {ok:true,json:async()=>({status:'success',data:{total:2,data}})};
+  }});
+  assert.equal((await findVisibleEagleItem(item.id,{folderId:'FOLDER123',listItems})).id,item.id);
+  assert.equal(requests.length,3);
+  assert.equal(await findVisibleEagleItem('GHOSTITEM123',{folderId:'FOLDER123',listItems}),null);
+});
+sqliteTest('verified index row and count commit is atomic on local failure',async()=>{
+  const root=fakeRoot(),item=fixture(root),evidence=await makeIndexRows(root,[item]);
+  const db=await openFingerprintDatabase(join(root,'atomic.sqlite'),{libraryPath:root});
+  try{
+    db.writeGeneration([],{libraryItemTotal:0});
+    assert.throws(()=>commitVerifiedIndexRows(db,evidence.rows,-1),/Invalid Eagle library count/);
+    assert.equal(db.lookup(sha(jpg)).length,0);assert.equal(db.info().libraryItemTotal,'0');
+  }finally{db.close()}
+});
+sqliteTest('stitch index sync rejects a real physical temporary item absent from visible inventory',async()=>{
+  const root=fakeRoot(),item=fixture(root),indexPath=join(root,'v3-index.sqlite');
+  const db=await openFingerprintDatabase(indexPath,{libraryPath:root});
+  db.writeGeneration([],{libraryItemTotal:0});db.close();
+  await assert.rejects(()=>syncV3StitchPartsToIndex({indexPath,libraryPath:root,
+    parts:[{id:item.id,sha256:sha(jpg),width:item.width,height:item.height,folderId:item.folders[0]}],
+    getById:async()=>item,getLiveCount:async()=>0,listItems:async()=>({total:0,items:[]})}),/not a verified visible folder member/);
+  const check=await openFingerprintDatabase(indexPath,{libraryPath:root});
+  try{assert.equal(check.lookup(sha(jpg)).length,0);assert.equal(check.info().libraryItemTotal,'0')}finally{check.close()}
 });

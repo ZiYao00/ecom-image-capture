@@ -35,7 +35,7 @@ try{
  const summary={productId:id,sourceMode:snapshot.sourceMode,
    unrelatedExtrasNonBlocking:mapExtrasNonBlocking,archiveStatus:snapshot.status,expected:snapshot.expected,classified:snapshot.counts,
    missing:snapshot.missing,invalid:snapshot.invalid,unrelated:snapshot.unrelated,
-   formatChanges:snapshot.formatChanges,longStatus:'not_checked',longParts:[],originalReceiptPhase:receipt.phase,
+   formatChanges:snapshot.formatChanges,...(snapshot.excluded?.length?{historicalExpected:snapshot.historicalExpected,excluded:snapshot.excluded}:{}),longStatus:'not_checked',longParts:[],originalReceiptPhase:receipt.phase,
    registryStatusBefore:old.status,registryWorkflowBefore:old.workflowStatus,verifiedAt:new Date().toISOString()};
  if(snapshot.status==='complete'&&(mapExtrasNonBlocking||!snapshot.unrelated.length)){
   const plan=planEagleStitch(snapshot,{width:750});
@@ -72,6 +72,7 @@ try{
   writeFileSync(file,JSON.stringify(summary,null,2)+'\n',{flag:'wx'});
   const patch={productId:id,status:'success',workflowStatus:'complete',eagleStatus:'verified',
    archiveStatus:'complete',verifiedCount:summary.expected.main+summary.expected.detail,
+   ...(summary.excluded?.length?{mainCount:summary.expected.main,detailCount:summary.expected.detail,historicalExcludedCount:summary.excluded.length}:{}),
    liveVerifiedAt:summary.verifiedAt,liveVerification:'eagle_physical_items_and_long_hashes',
    liveSnapshot:file,longStatus:'verified',...(summary.delivery.mode==='copy'?{localStatus:'complete',copiedCount:summary.delivery.verified,htmlStatus:'verified'}:{})};
   const updated=await updateProduct(root,patch);

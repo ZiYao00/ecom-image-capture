@@ -46,6 +46,7 @@ testSqlite('V3 full mocked capture reuses the same verified Eagle bytes without 
     libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
     fetchImage:async()=>imageResult,checkLibrary:async()=>1,
     getById:async requested=>requested===member.id?member:null,
+    getVisibleItem:async (requested,{folderId:f})=>requested===member.id&&(!f||member.folders.includes(f))?member:null,verificationDelays:[0,0,0],
     importLocal:async()=>{imported++;throw Error('MUST_NOT_IMPORT')},
     linkFolders:async()=>{links++;member={...member,folders:[folderId]}}
   });
@@ -63,6 +64,7 @@ testSqlite('V3 full mocked capture creates one new Eagle item, verifies it, upda
     libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
     fetchImage:async()=>imageResult,checkLibrary:async()=>items,
     getById:async requested=>record?.id===requested?record:null,
+    getVisibleItem:async (requested,{folderId:f})=>record?.id===requested&&(!f||record.folders.includes(f))?record:null,verificationDelays:[0,0,0],
     linkFolders:async()=>{throw Error('MUST_NOT_LINK')},
     importLocal:async()=>{imported++;record=eagleRecord(library,'NEWITEM12345');items++;return record.id}
   });
@@ -79,7 +81,7 @@ testSqlite('V3 uncertain item_add stops after one attempt and forbids a second r
   const cfg={root:project,productId:id,url,images:[slot],
     libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
     fetchImage:async()=>imageResult,checkLibrary:async()=>0,
-    getById:async()=>null,linkFolders:async()=>{},
+    getById:async()=>null,getVisibleItem:async()=>null,verificationDelays:[0,0,0],linkFolders:async()=>{},
     importLocal:async()=>{attempted++;throw Error('Eagle request outcome unknown')}};
   await assert.rejects(()=>processV3ImportedImages(cfg),/journal/);
   assert.equal(attempted,1);
@@ -95,7 +97,7 @@ testSqlite('V3 missing verified index generation leaves no durable job or Eagle 
   await assert.rejects(()=>processV3ImportedImages({
     root:project,productId:id,url,images:[slot],libraryPath:library,
     folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath:path,
-    getById:async()=>null,checkLibrary:async()=>0,
+    getById:async()=>null,getVisibleItem:async()=>null,verificationDelays:[0,0,0],checkLibrary:async()=>0,
     fetchImage:async()=>imageResult,linkFolders:async()=>{},
     importLocal:async()=>{imports++;throw Error('SHOULD_NOT_IMPORT')}
   }),/no verified generation/);
@@ -110,7 +112,7 @@ testSqlite('V3 stale hash candidate never causes an unintended new import',async
   await assert.rejects(()=>processV3ImportedImages({
     root:project,productId:id,url,images:[slot],libraryPath:library,
     folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath:path,
-    getById:async()=>null,checkLibrary:async()=>1,
+    getById:async()=>null,getVisibleItem:async()=>null,verificationDelays:[0,0,0],checkLibrary:async()=>1,
     fetchImage:async()=>imageResult,linkFolders:async()=>{},
     importLocal:async()=>{imports++;throw Error('SHOULD_NOT_IMPORT')}
   }),/never reimport same bytes/);
@@ -132,6 +134,7 @@ testSqlite('V3 proven zero-write recovery can reuse verified cached bytes withou
     libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
     resumeNoWrite:true,checkLibrary:async()=>items,
     getById:async requested=>requested===record?.id?record:null,
+    getVisibleItem:async(requested,{folderId:f})=>record?.id===requested&&(!f||record.folders.includes(f))?record:null,verificationDelays:[0,0,0],
     linkFolders:async()=>{},fetchImage:async()=>{fetched++;throw Error('should use cache')},
     importLocal:async()=>{imported++;record=eagleRecord(library,'RESUMED12345');items++;return record.id}
   });
@@ -149,7 +152,7 @@ testSqlite('V3 cannot resume a job whose durable ledger contains an import inten
   let imported=0;
   await assert.rejects(()=>processV3ImportedImages({root:project,productId:id,url,images:[slot],
     libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,resumeNoWrite:true,
-    getById:async()=>null,checkLibrary:async()=>0,linkFolders:async()=>{},
+    getById:async()=>null,getVisibleItem:async()=>null,verificationDelays:[0,0,0],checkLibrary:async()=>0,linkFolders:async()=>{},
     importLocal:async()=>{imported++;throw Error('should never import')}}),/write intent exists/);
   assert.equal(imported,0);
 });
@@ -162,4 +165,80 @@ testSqlite('V3 Web API readback recovers an item that Eagle MCP failed to list',
   assert.equal(count,1);assert.equal(result.length,1);
   assert.equal(result[0].filePath?.endsWith('test.png'),true);
   assert.equal(existsSync(result[0].filePath),true);
+});
+
+// Reproduce the actual Eagle dialog behavior: ID and bytes may exist before
+// the visible folder member does. A successful acknowledgement is not delivery.
+testSqlite('V3 invisible acknowledged entity never contaminates the index or later slots',async()=>{
+  const project=root(),library=join(project,'eagle');mkdirSync(library,{recursive:true});
+  const indexPath=await openIndex(project,library,[],0);
+  let direct=null,imports=0,visibleCount=0;
+  const cfg={root:project,productId:id,url,images:[slot,{...slot,order:2,name:slot.name+'-2'}],
+    libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
+    fetchImage:async()=>imageResult,checkLibrary:async()=>visibleCount,
+    getById:async requested=>direct?.id===requested?direct:null,getVisibleItem:async()=>null,
+    verificationDelays:[0,0,0],linkFolders:async()=>{throw Error('MUST_NOT_LINK')},
+    importLocal:async()=>{imports++;direct=eagleRecord(library,'TEMPORARY12345');return direct.id}};
+  await assert.rejects(()=>processV3ImportedImages(cfg),/visible member\/physical proof unverified/);
+  const job=loadJob(project,id),db=await openFingerprintDatabase(indexPath,{libraryPath:library});
+  try{
+    assert.equal(imports,1);assert.equal(job.slots[0].state,'needs_read_only_review');
+    assert.equal(job.slots[0].acknowledgedItemId,'TEMPORARY12345');
+    assert.equal(job.slots[1].submitIntentRecorded,false);
+    assert.equal(db.lookup(digest).length,0);assert.equal(Number(db.info().libraryItemTotal),0);
+  }finally{db.close()}
+  await assert.rejects(()=>processV3ImportedImages(cfg),/already exists|EEXIST/);assert.equal(imports,1);
+});
+testSqlite('V3 waits for two stable visible member observations, not merely a direct ID',async()=>{
+  const project=root(),library=join(project,'eagle');mkdirSync(library,{recursive:true});
+  const indexPath=await openIndex(project,library,[],0);
+  let direct=null,reads=0,items=0,imports=0;
+  const result=await processV3ImportedImages({root:project,productId:id,url,images:[slot],
+    libraryPath:library,folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
+    fetchImage:async()=>imageResult,checkLibrary:async()=>items,
+    getById:async requested=>direct?.id===requested?direct:null,
+    getVisibleItem:async()=>{reads++;if(reads===1)return null;items=1;return direct;},
+    verificationDelays:[0,0,0,0],linkFolders:async()=>{throw Error('MUST_NOT_LINK')},
+    importLocal:async()=>{imports++;direct=eagleRecord(library,'LATEVISIBLE123');return direct.id}});
+  assert.equal(result.status,'verified');assert.equal(imports,1);assert.equal(reads,3);
+  assert.equal(loadJob(project,id).slots[0].confirmation.stableReads,2);
+});
+testSqlite('V3 reuse rejects a replacement of old folder relations and performs no second link',async()=>{
+  const project=root(),library=join(project,'eagle');
+  let item=eagleRecord(library,'PRESERVEOLD123',['OLD_FOLDER123']);
+  const rows=await makeIndexRows(library,[item]),indexPath=await openIndex(project,library,rows.rows,1);
+  let links=0;
+  await assert.rejects(()=>processV3ImportedImages({root:project,productId:id,url,images:[slot],libraryPath:library,
+    folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,fetchImage:async()=>imageResult,
+    checkLibrary:async()=>1,getById:async()=>item,
+    getVisibleItem:async(requested,{folderId:f})=>item.id===requested&&(!f||item.folders.includes(f))?item:null,
+    verificationDelays:[0,0,0],linkFolders:async()=>{links++;item={...item,folders:[folderId]}},
+    importLocal:async()=>{throw Error('MUST_NOT_IMPORT')}}),/folder link outcome uncertain/);
+  assert.equal(links,1);assert.equal(loadJob(project,id).slots[0].state,'needs_read_only_review');
+});
+testSqlite('V3 read-only recovery resolves a different real delivery ID despite residual acknowledgement metadata',async()=>{
+  const project=root(),library=join(project,'eagle');mkdirSync(library,{recursive:true});
+  const indexPath=await openIndex(project,library,[],0);
+  const ack={id:'ACKRESIDUAL123',name:'temporary',ext:'png',width:1,height:1,folders:[folderId],noThumbnail:true,isDeleted:false};
+  let real=null,imports=0;
+  const cfg={root:project,productId:id,url,images:[slot],libraryPath:library,
+    folderIds:{main:'MAINFOLDER123',detail:folderId},indexPath,
+    fetchImage:async()=>imageResult,checkLibrary:async()=>real?1:0,
+    getById:async requested=>requested===ack.id?ack:requested===real?.id?real:null,
+    getVisibleItem:async(requested,{folderId:f})=>requested===real?.id&&(!f||real.folders.includes(f))?real:null,
+    verificationDelays:[0,0,0],linkFolders:async()=>{throw Error('MUST_NOT_LINK')},
+    importLocal:async()=>{imports++;return ack.id}};
+  await assert.rejects(()=>processV3ImportedImages(cfg),/unverified; no retry/);
+  real=eagleRecord(library,'ACTUALREUSED123',[folderId,'OLD_FOLDER123']);
+  const current=await makeIndexRows(library,[real]),db=await openFingerprintDatabase(indexPath,{libraryPath:library});
+  try{db.writeGeneration(current.rows,{libraryItemTotal:1})}finally{db.close()}
+  const check=await processV3ImportedImages({...cfg,resumePartial:true,checkOnly:true});
+  assert.equal(check.protected,1);assert.equal(check.evidence[0].itemId,real.id);
+  const result=await processV3ImportedImages({...cfg,resumePartial:true});
+  const job=loadJob(project,id);
+  assert.equal(result.status,'verified');assert.equal(result.images[0].itemId,real.id);
+  assert.equal(job.slots[0].acknowledgedItemId,ack.id);assert.equal(job.slots[0].itemId,real.id);
+  assert.equal(imports,1);assert.equal(result.images[0].resolution,'reused');
+  const recheck=await processV3ImportedImages({...cfg,resumePartial:true,checkOnly:true});
+  assert.equal(recheck.protected,1);
 });

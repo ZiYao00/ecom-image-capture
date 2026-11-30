@@ -2,6 +2,7 @@
 // Never infer identity from a foreign Eagle filename alone.
 import {readFileSync,statSync,createReadStream,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {findVisibleFolderMember} from './eagle-current.mjs';
 export async function hashLocal(file){
  const st=statSync(file);
  if(!st.isFile()||st.size===0)throw Error('Invalid local source');
@@ -14,9 +15,9 @@ export async function hashLocal(file){
 // original itemId on a "Use Original" import, but did not link the item to the
 // intended category folder. A stale URL match or ghost itemId is NOT sufficient.
 export async function associateConfirmedReuse({missing,submitted,knownSources,readByIds,
-  inspect,linkToFolder,folderIds,journal=async()=>{}}){
+  inspect,linkToFolder,folderIds,readFolder,journal=async()=>{}}){
  if(!Array.isArray(missing)||!Array.isArray(submitted)||!knownSources||
-    typeof readByIds!=='function'||typeof inspect!=='function'||typeof linkToFolder!=='function')
+    typeof readByIds!=='function'||typeof inspect!=='function'||typeof linkToFolder!=='function'||typeof readFolder!=='function')
   throw Error('Invalid Eagle association dependencies');
  const results=[],pending=[];
  for(const slot of missing){
@@ -39,13 +40,22 @@ export async function associateConfirmedReuse({missing,submitted,knownSources,re
    return {item:rows[0],file};
   };
   const before=await inspectItem();
+  const originalFolders=[...new Set(before.item.folders||[])];
+  if(!originalFolders.length)throw Error('Original Eagle source has no independently visible folder: '+slot.name);
+  for(const f of originalFolders){
+   if(!findVisibleFolderMember(await readFolder(f),id,f))throw Error('Original Eagle source is not a visible member: '+slot.name);
+  }
   if(!before.item.folders?.includes(target)){
    await journal({name:slot.name,originalItemId:id,folderId:target,status:'associating'});
    await linkToFolder([id],[target]);
   }
   const after=await inspectItem();
-  if(!after.item.folders?.includes(target)||after.file.sha256!==before.file.sha256)
+  if(!after.item.folders?.includes(target)||after.file.sha256!==before.file.sha256||
+     after.item.name!==before.item.name||originalFolders.some(f=>!after.item.folders.includes(f)))
    throw Error('Reused asset folder association unverified: '+slot.name);
+  for(const f of new Set([...originalFolders,target])){
+   if(!findVisibleFolderMember(await readFolder(f),id,f))throw Error('Reused asset not visible in required folder: '+slot.name);
+  }
   results.push({...slot,itemId:id,verified:true,resolution:'reused',
    eagleName:after.item.name,filePath:after.file.filePath,sha256:after.file.sha256,
    ext:after.item.ext,savedWidth:after.item.width,savedHeight:after.item.height});
@@ -111,11 +121,13 @@ export async function resolveReusedSlots({missing,candidates,localFallbacks=[],s
 // folder membership and physical identity count as evidence on either transport.
 // Hash fallback reads at most ten unresolved source slots per product in memory.
 export async function resolveV2ReuseWithReadback({missing,knownSources,folderIds,
-  listMcp,listWeb=null,inspect,sourceDigest=null,budget={remaining:10},
+  listMcp,listWeb=null,inspect,sourceDigest=null,knownDigests=new Map(),budget={remaining:10},
   delays=[0,600,1500,3000],wait=ms=>new Promise(r=>setTimeout(r,ms))}){
   if(!Array.isArray(missing)||typeof listMcp!=='function'||typeof inspect!=='function')
     throw Error('Invalid V2 reuse readback dependencies');
-  const resolved=[],blocked=new Map(),trace=[],digests=new Map();
+  if(!(knownDigests instanceof Map)||[...knownDigests.values()].some(v=>!/^[a-f0-9]{64}$/.test(v||'')))
+    throw Error('Invalid known source digests');
+  const resolved=[],blocked=new Map(),trace=[],digests=new Map(missing.filter(s=>knownDigests.has(s.name)).map(s=>[s.name,knownDigests.get(s.name)]));
   let pending=[...missing],webUsed=false,hasCandidates=false;
   const candidatesFor=async(reader,slots)=>{
     const cats=[...new Set(slots.map(x=>x.category))];
@@ -141,7 +153,7 @@ export async function resolveV2ReuseWithReadback({missing,knownSources,folderIds
       if(!reader||!pending.length)continue;
       try{
         const rows=await candidatesFor(reader,pending);hasCandidates||=rows.length>0;
-        const proof=await resolveReusedSlots({missing:pending,candidates:rows,knownSources,inspect});
+        const proof=await resolveReusedSlots({missing:pending,candidates:rows,knownSources,sourceDigests:digests,inspect});
         trace.push({attempt:i+1,transport,candidates:rows.length,resolved:proof.resolved.length});
         absorb(proof,transport);
       }catch(error){trace.push({attempt:i+1,transport,error:String(error.message||error).slice(0,160)});}
@@ -149,6 +161,7 @@ export async function resolveV2ReuseWithReadback({missing,knownSources,folderIds
   }
   if(sourceDigest&&pending.length&&hasCandidates){
     for(const slot of pending){
+      if(digests.has(slot.name))continue;
       if(!Number.isInteger(budget.remaining)||budget.remaining<=0)break;
       budget.remaining--;
       try{

@@ -66,6 +66,7 @@ test('Eagle returned original ID may be linked to the correct folder exactly onc
   missing:[slot],submitted:[{itemId:item.id,name:slot.name,success:true}],
   knownSources:new Map([[slot.url,[item.id]]]),
   readByIds:async()=>[{...item,folders:[...item.folders]}],
+   readFolder:async folder=>item.folders.includes(folder)?[{...item,folders:[...item.folders]}]:[],
   inspect:async()=>({sha256:'a'.repeat(64),filePath:'X:/images/ORIGINAL_SHARED_01.info/a.png',bytes:123}),
   linkToFolder:async(ids,folders)=>{writes++;assert.deepEqual(ids,[item.id]);item.folders.push(...folders)},
   folderIds:{main:'MAIN',detail:'TARGETDETAIL'},
@@ -85,6 +86,7 @@ test('no explicit original ID means no unverified Eagle association write',async
   missing:[slot],submitted:[{itemId:'GHOSTITEM0000',name:slot.name,success:true}],
   knownSources:new Map([[slot.url,['ORIGINALITEM01']]]),
   readByIds:async()=>{throw Error('Should not query unproven item')},
+   readFolder:async()=>{throw Error('Should not query unproven folder')},
   inspect:async()=>{throw Error('Should not inspect unproven item')},
   linkToFolder:async()=>{writes++},
   folderIds:{main:'MAIN',detail:'TARGET'}

@@ -2,17 +2,18 @@
 import {openSync,closeSync,readFileSync,writeFileSync,existsSync,mkdirSync,renameSync,appendFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {sameLibraryBinding} from './library-relocation.mjs';
 
 export const V3_STATES=Object.freeze(['planned','prefetched','matched','reuse_link_intent',
-  'import_intent','import_acknowledged','verified','needs_read_only_review']);
+  'import_intent','import_acknowledged','verified','needs_read_only_review','excluded_noncontent']);
 const allowed={
-  planned:['prefetched','needs_read_only_review'],
+  planned:['prefetched','needs_read_only_review','excluded_noncontent'],
   prefetched:['matched','reuse_link_intent','import_intent','needs_read_only_review'],
   matched:['reuse_link_intent','verified','needs_read_only_review'],
   reuse_link_intent:['verified','needs_read_only_review'],
   import_intent:['import_acknowledged','verified','needs_read_only_review'],
   import_acknowledged:['verified','needs_read_only_review'],
-  verified:[],needs_read_only_review:['verified']
+  verified:[],excluded_noncontent:[],needs_read_only_review:['verified']
 };
 
 export function nextState(current,next){
@@ -60,6 +61,10 @@ export function recordJobEvent(root,job,{slotKey=null,state,event,metadata={}}){
   const slot=slotKey?job.slots.find(x=>x.category+':'+x.order===slotKey):null;
   if(slotKey&&!slot)throw Error('Unknown V3 job slot');
   if(state&&slot){
+    if(state==='excluded_noncontent'&&(event!=='historical_noncontent_delivery_excluded'||
+       slot.submitIntentRecorded||slot.itemId||slot.sha256||slot.verified||slot.acknowledged||
+       !job.recovery?.exclusions?.some(p=>p.category===slot.category&&p.order===slot.order&&
+         JSON.stringify(p)===JSON.stringify(metadata.exclusion))))throw Error('Missing durable historical non-content proof');
     nextState(slot.state,state);
     slot.state=state;
     if(state==='import_intent')slot.submitIntentRecorded=true;
@@ -81,7 +86,7 @@ export function recordJobEvent(root,job,{slotKey=null,state,event,metadata={}}){
 // Restarting a job is only possible when the durable journal proves zero
 // import or folder-link intentions, and the sole failure was a pre-write guard.
 export function assertNoWriteResume(root,job,images,libraryPath,url){
-  if(!job||job.schemaVersion!==1||job.libraryPath?.toLowerCase()!==libraryPath?.toLowerCase()||
+  if(!job||job.schemaVersion!==1||!sameLibraryBinding(root,job.libraryPath,libraryPath)||
      job.url!==url||!Array.isArray(images)||job.slots.length!==images.length)
     throw Error('V3 resume identity/source mismatch');
   const eventsPath=join(root,'data','v3-jobs',job.productId+'.events.jsonl');

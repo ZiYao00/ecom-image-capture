@@ -56,6 +56,7 @@
 !/scripts/captures.mjs
 !/scripts/check-environment.mjs
 !/scripts/chrome-connection.mjs
+!/scripts/browser-response.mjs
 !/scripts/diagnose-open.mjs
 !/scripts/eagle-readback.mjs
 !/scripts/eagle-reconcile.mjs
@@ -116,6 +117,7 @@ data/
 !/scripts/eagle-batch.mjs
 !/scripts/batch-core.mjs
 !/scripts/batch-capture.mjs
+!/scripts/batch-isolation.mjs
 !/scripts/verify-live-product.mjs
 !/scripts/eagle-duplicate-core.mjs
 !/scripts/chrome-navigation.mjs
@@ -135,6 +137,8 @@ data/
 !/scripts/v3-web-readback.mjs
 !/scripts/v3-resume-no-write.mjs
 !/scripts/v3-recovery-core.mjs
+!/scripts/historical-source-evidence.mjs
+!/scripts/library-relocation.mjs
 !/scripts/v3-resume-partial.mjs
 !/scripts/workflow-lock.mjs
 !/scripts/recover-product.mjs

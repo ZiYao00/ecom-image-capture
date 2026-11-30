@@ -3,7 +3,7 @@
 import {existsSync,mkdirSync,writeFileSync,readFileSync,createReadStream,statSync,renameSync,realpathSync} from 'node:fs';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {readCurrentEagleProduct,listFolderItems,hashEagleFile} from './eagle-current.mjs';
+import {readCurrentEagleProduct,listFolderItems,findVisibleFolderMember,hashEagleFile} from './eagle-current.mjs';
 import {stitchImages,modeWidth,resizedHeight,partitionImages} from './stitch-core.mjs';
 
 export const digestObject=obj=>createHash('sha256').update(JSON.stringify(obj)).digest('hex');
@@ -36,9 +36,10 @@ function makeStatus(snapshot,plan,status,extra={}) {
 }
 export async function stitchEagleProduct({
   rpc,productId,images,rootName=null,width=null,maxHeight=65500,apply=false,
-  outputRoot,inspectFile=hashEagleFile,build=stitchImages,wait=sleep
+  outputRoot,productMap=undefined,inspectFile=hashEagleFile,build=stitchImages,wait=sleep
 }) {
-  const snapshot=await readCurrentEagleProduct({rpc,productId,images,rootName,inspectFile});
+  // An explicitly scoped map allows isolated test/worker roots without reading or writing the production map.
+  const snapshot=await readCurrentEagleProduct({rpc,productId,images,rootName,inspectFile,productMap});
   if(snapshot.status!=='complete')
     return {status:'incomplete_eagle_sources',productId,expected:snapshot.expected,
       counts:snapshot.counts,missing:snapshot.missing,invalid:snapshot.invalid,rootName:snapshot.rootName};
@@ -52,7 +53,7 @@ export async function stitchEagleProduct({
     const candidates=collisions.filter(x=>x.name===part.name);
     if(candidates.length!==1)return null;
     const item=candidates[0];
-    if((part.itemId&&item.id!==part.itemId)||!item.id||
+    if((part.itemId&&item.id!==part.itemId)||!item.id||item.isDeleted===true||
        item.width!==part.width||item.height!==part.height||
        !item.folders?.includes(snapshot.folders.productFolderId))return null;
     try{
@@ -162,29 +163,34 @@ export async function stitchEagleProduct({
     if(!id)throw Error('Eagle import acknowledged without itemId');
     part.itemId=id;
     record();
-    let found=null;
+    let found=null,previousProof=null;
     for(const delay of [300,850,1800,3000]){
       await wait(delay);
       const list=asItems(await rpc('item_get',{ids:[id],fullDetails:true}));
       const matched=list.filter(x=>x.id===id&&x.name===part.name);
       if(matched.length>1)throw Error('Duplicate itemId/name after Eagle import');
+      let currentProof=null;
       if(matched.length===1){
-        const item=matched[0];
-        if((item.folders||[]).includes(snapshot.folders.productFolderId)&&
-           item.width===part.width&&item.height===part.height) {
-          try{const verified=await inspectFile(item);
-            if(verified.sha256===part.sha256)found={...verified,item};
+        const direct=matched[0],folderId=snapshot.folders.productFolderId;
+        const member=findVisibleFolderMember(await listFolderItems(rpc,folderId),id,folderId);
+        if(direct.isDeleted!==true&&direct.folders?.includes(folderId)&&member&&
+           member.name===part.name&&direct.width===part.width&&direct.height===part.height&&
+           member.width===part.width&&member.height===part.height){
+          try{const verified=await inspectFile(member);
+            if(verified.sha256===part.sha256)currentProof={...verified,item:member};
           }catch{}
         }
       }
-      if(found)break;
+      if(currentProof&&previousProof&&currentProof.filePath===previousProof.filePath&&
+         currentProof.sha256===previousProof.sha256){found=currentProof;break;}
+      previousProof=currentProof;
     }
-    if(!found)throw Error('Eagle import returned but physical file/sha not verified: '+part.name);
+    if(!found)throw Error('Eagle import returned but visible folder/physical file/sha not verified: '+part.name);
     part.status='verified';part.eaglePath=found.filePath;state.status='partial_verified';
     record();
   }
   state.status='complete';state.completedAt=new Date().toISOString();record();
   return makeStatus(snapshot,plan,'complete',{stageDir:runDir,marker,
-    parts:prepared.map(x=>({name:x.name,id:x.itemId,width:x.width,height:x.height,bytes:x.bytes,sha256:x.sha256})),
+    parts:prepared.map(x=>({name:x.name,id:x.itemId,width:x.width,height:x.height,bytes:x.bytes,sha256:x.sha256,folderId:snapshot.folders.productFolderId})),
     built:'ok'});
 }

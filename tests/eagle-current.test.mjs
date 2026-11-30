@@ -4,8 +4,9 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
-import {expectedProductItems,findProductArchive,readCurrentEagleProduct} from '../scripts/eagle-current.mjs';
+import {expectedProductItems,findProductArchive,readCurrentEagleProduct,findVisibleFolderMember} from '../scripts/eagle-current.mjs';
 import {planEagleStitch,stitchPartName,stitchEagleProduct} from '../scripts/stitch-eagle-core.mjs';
+import {makeMap} from '../scripts/eagle-product-map.mjs';
 
 const pid='999999999999',rootName='天猫批量采集_2026-11-19';
 function mock(){
@@ -117,17 +118,19 @@ test('split naming has deterministic part numbers',()=>{
  assert.equal(p.partHeights.reduce((a,b)=>a+b,0),32000);
 });
 
-function stitchFixture({lost=false,missing=false,renderError=false}={}){
+function stitchFixture({lost=false,missing=false,renderError=false,ghost=false}={}){
  const m=mock(),outputRoot=mkdtempSync(join(tmpdir(),'ecom-stitch-resume-'));
- let writes=0,renders=0;
+ let writes=0,renders=0,ghostRecord=null;
  const inspectFile=async item=>item.filePath.startsWith('X:/')?m.inspectFile(item):({
   filePath:item.filePath,bytes:readFileSync(item.filePath).length,
   sha256:createHash('sha256').update(readFileSync(item.filePath)).digest('hex')});
  const rpc=async(name,args)=>{
+  if(name==='item_get'&&args.ids&&ghostRecord&&args.ids.includes(ghostRecord.id))return [ghostRecord];
   if(name!=='item_add')return m.rpc(name,args);
   writes++;
   const x=args.items[0],id='LONGITEM'+writes;
-  if(!missing)m.entries.PROD.push({id,name:x.name,ext:'jpg',width:750,height:1200,folders:['PROD'],filePath:x.source.path});
+  const row={id,name:x.name,ext:'jpg',width:750,height:1200,folders:['PROD'],filePath:x.source.path};
+  if(ghost)ghostRecord=row;else if(!missing)m.entries.PROD.push(row);
   if(lost||missing)throw Error('lost response');
   return [{success:true,itemId:id}];
  };
@@ -158,4 +161,37 @@ test('failed long-image rendering resumes in a fresh stage without overwriting o
  await assert.rejects(()=>stitchEagleProduct(f.args),/render failed/);assert.equal(f.writes(),0);
  assert.equal((await stitchEagleProduct(f.args)).status,'complete');
  assert.equal(f.writes(),1);assert.equal(f.renders(),2);
+});
+
+test('visible folder membership rejects temporary, deleted and duplicate entries',()=>{
+  const item={id:'GHOSTITEM123',folders:['TARGET']};
+  assert.equal(findVisibleFolderMember([],item.id,'TARGET'),null);
+  assert.equal(findVisibleFolderMember([{...item,isDeleted:true}],item.id,'TARGET'),null);
+  assert.equal(findVisibleFolderMember([{...item,folders:['OTHER']}],item.id,'TARGET'),null);
+  assert.throws(()=>findVisibleFolderMember([item,item],item.id,'TARGET'),/Duplicate visible/);
+  assert.equal(findVisibleFolderMember([item],item.id,'TARGET'),item);
+});
+test('long-image acknowledgement with physical bytes but no target member remains protected',async()=>{
+  const f=stitchFixture({ghost:true});
+  await assert.rejects(()=>stitchEagleProduct(f.args),/visible folder\/physical file\/sha not verified/);
+  assert.equal(f.writes(),1);
+  const r=await stitchEagleProduct(f.args);
+  assert.equal(r.status,'previous_attempt_no_retry');assert.equal(f.writes(),1);
+});
+
+test('stitch accepts an explicit isolated product map with two positions sharing one real item',async()=>{
+  const m=mock();
+  const main={...m.entries.MAIN[0],id:'MAINIMAGE12345'};
+  const shared={...m.entries.DETAIL[0],id:'SHAREDDETAIL123',name:'original-detail-001'};
+  m.entries.MAIN=[main];m.entries.DETAIL=[shared];
+  const images=m.images.map((x,i)=>({...x,url:'https://img.alicdn.com/synthetic/'+i+'.png'}));
+  const digest=id=>createHash('sha256').update(id).digest('hex');
+  const mapped=images.map((x,i)=>({...x,verified:true,itemId:i===0?main.id:shared.id,
+    sha256:digest(i===0?main.id:shared.id),resolution:i===0?'imported':'reused'}));
+  const productMap=makeMap(pid,mapped,{folders:{main:'MAIN',detail:'DETAIL'}});
+  const outputRoot=mkdtempSync(join(tmpdir(),'ecom-stitch-isolated-map-'));
+  const result=await stitchEagleProduct({rpc:m.rpc,productId:pid,images,productMap,outputRoot,apply:false,
+    inspectFile:async item=>({filePath:item.filePath,bytes:12345,sha256:digest(item.id)})});
+  assert.equal(result.status,'ready');assert.equal(result.sourceCount,2);
+  assert.equal(result.height,800);assert.equal(m.calls.filter(x=>x.name==='item_add').length,0);
 });

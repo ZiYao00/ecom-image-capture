@@ -27,7 +27,9 @@ try{
  if(snapshot.status!=='complete'||snapshot.invalid.length)
   throw Error('Current Eagle source images are not independently complete and clean');
  const byPosition=new Map(snapshot.items.map(x=>[x.category+':'+x.order,x]));
+ const exclusions=snapshot.excluded||[],excluded=new Set(exclusions.map(s=>s.name));
  const images=receipt.images.map(x=>{
+  if(excluded.has(x.name))return x;
   const item=byPosition.get(x.category+':'+x.order);
   if(!item)throw Error('Missing verified source: '+x.name);
   return {...x,itemId:item.id,verified:true,sha256:item.sha256,
@@ -35,7 +37,7 @@ try{
  });
  const app=await rpc('get_app_info',{});
  const folders={main:snapshot.folders.mainFolderId,detail:snapshot.folders.detailFolderId};
- const map=makeMap(id,images,{libraryPath:app?.libraryPath||null,folders});
+ const map=makeMap(id,images,{libraryPath:app?.libraryPath||null,folders,exclusions});
  const writes=[];
  for(const category of ['main','detail']){
   const folderId=folders[category];
