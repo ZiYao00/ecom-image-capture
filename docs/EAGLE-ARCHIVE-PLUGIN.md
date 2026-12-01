@@ -67,7 +67,7 @@ node scripts/build-eagle-plugin.mjs
 - `eagle-plugin/manifest.json`
 - `eagle-plugin/index.html`
 - `eagle-plugin/logo.png`
-- `release/Eagle-Detail-Preview-0.2.0.eagleplugin`
+- `release/Eagle-Detail-Preview-0.2.1.eagleplugin`
 
 **V0.1.2 的 PC1 Eagle 4.0 原生实测**：通过 Eagle「插件 → 开发者选项 → 导入本地项目」选择 `eagle-plugin` 文件夹注册，插件会出现于「开发」分类。已验证 3/3 张详情图片读取、原生弹窗、100%→150% 缩放。**仅复制文件到插件目录，在运行中的 Eagle 不一定完成注册**；或者用 Eagle 的安装/打包功能安装 `.eagleplugin`。仅开发测试时可将插件文件夹置于当前 Windows 用户 `%APPDATA%\\Eagle\\Plugins\\ECOMPREVIEW26`，需根据 Eagle 当前版本重新加载/重启后才可能出现在插件菜单。
 
@@ -77,17 +77,25 @@ node scripts/build-eagle-plugin.mjs
 - 左侧显示当前类目目录位置与上一页/下一页。←/→ 与按钮走同一个异步流程，↑/↓ 保留滚动；编辑控件、缩放滑块及带修饰键的组合按键不被截获。翻页成功回到顶部、保持缩放；首尾禁用，不循环、不跨类目。加载期间禁用翻页按钮，忽略按键自动重复与过期响应。重新点击「从 Eagle 加载」按当前选择重建队列。
 - 范围为当前商品真实父行业目录中的商品子文件夹，沿官方 Folder.children 返回顺序建立会话快照。计数是目录位置，不冒充 Eagle 主窗口筛选后的视觉排序。没有可证明行业目录的旧素材仍可单商品预览。每次只查询目标商品，跳过已知缺失或歧义目标并明确提示（在本次会话中保留跳过记录）；接口故障则保留当前画面并可重试。素材库切换后须重新加载。
 - 长图模式依据项目既有 `Tmall|Taobao-<商品ID>-detail-long-<宽度>w[-partN]` 命名及真实目录成员识别 JPEG；选中的宽度优先，其余商品在无该宽度时优先750px，再选最小可用宽度。分段按数字排序、作为同一商品页显示，拒绝重复、内部断号、单独一个 part 或整图/分段冲突；仅靠命名无法证明外部删除了最后一个分段。切片模式仍优先 V1 映射，支持共享 ID 多位置及密集展示序号，保留 GIF。
-- 插件仅通过官方只读 Plugin API（folder.getSelected/getById、item.getSelected/get、library.path）获取当前数据，不移动/修改 Eagle 文件，不改变采集、拼接和指纹协议；不查询全库，不预先解码其它商品长图。
+- V0.2.0 的浏览通过官方只读 Plugin API（folder.getSelected/getById、item.getSelected/get、library.path）获取当前数据，不移动/修改 Eagle 文件，不改变采集、拼接和指纹协议；不查询全库，不预先解码其它商品长图。V0.2.1 只额外调用官方窗口/目录导航 API。
 
 ### V0.2.0 验证与安装
 
 PC2 使用真实库中同一行业的5个相邻商品，项目 Chrome 内模拟 Plugin API，共32次翻页（16次方向键、16次按钮），真实长图解码、页码、缩放保留及归顶全部通过；另通过27个 V1 映射切片的真实文件解码。该验证不是 Eagle 原生窗口测试。安装包使用同一插件 ID；请通过 Eagle 的正常安装/本地项目导入入口更新，原生窗口重新打开后确认版本、按钮、左右键与缩放。原生验收需单独记录；回退可使用构建前保留的 V0.1.2 包，不重采素材或回滚项目数据库。
+
+### V0.2.1 当前商品定位
+
+- 「在 Eagle 中定位」绑定最后一次成功显示的商品根目录 ID，而非最初选中的素材、当前主窗口选择或类目队列索引。长图及切片都打开商品根目录；切片同时验证详情子目录的实际归属。可识别的旧商品目录即使不具备同类目队列也可定位；普通浏览器、无可靠商品目录身份的旧素材不显示定位入口。
+- 点击时复核当前库路径、目录 ID、商品名称和父级、必要时复核详情子目录归属；调用官方 [folder.open](https://developer.eagle.cool/plugin-api/api/folder)，若支持则调用 [app.show](https://developer.eagle.cool/plugin-api/api/app)（Build18+），有界读取 getSelected 核验唯一目标目录。打开目录和唤起主窗口是两个结果：唤起失败仍可确认目录，未读回目标不得标记定位成功，不自动重发。
+- 该按钮不关闭预览、不改变滚动/缩放/队列或重新读取图片。定位与翻页、重新加载互斥；本机文件选择清除定位身份；库切换清空队列及定位身份。若定位后从插件菜单重新进入且仍选中同一目标目录，保留当前预览一次；明确点击「从 Eagle 加载」仍重建上下文。
+- 商品目录本身含主图、详情页等下级目录。Eagle 原生「[显示子文件夹内容](https://en.eagle.cool/support/article/show-subfolder-contents)」可在父级集中查看其内容；公开 Plugin API 未发现强制开启/展开子目录的专用接口，沿用主窗口的现有展示设置，必要时由用户在 Eagle 内勾选，不改内部配置、不模拟操作该开关，不改变素材关联。
+- V0.2.1 在 PC2 真实文件 + Chrome 模拟 Plugin API 中复验同类目5个商品的32次翻页（按钮16、方向键16）、32次长图定位及1次切片根目录定位；27个映射切片解码正常，定位未新增图片查询，返回后预览保持。已通过官方安装入口安装并核验实际 manifest/HTML/logo。原生 Eagle 窗口曾取得实际截图，但远程前台焦点不稳定，未可靠完成原生定位和30次翻页验收；此项仍须现场完成。V0.2.0 安装包及旧安装文件保留，可通过正常 Eagle 安装入口回退。
 
 ## 5. 验收标准
 
 - 全部 Eagle 已验证素材的分类关联准确；名称、itemId、文件路径及实际文件存在。
 - 初次采集以 `receipt.archive.status=complete` 表示当次分类成功；历史补图通过 `ecom archive <商品ID> --check` 查询 Eagle 当前实物，新的 itemId / 格式替换保存在独立快照，保留原始 receipt。缺图、重复名称和无实体文件都不得视为完整。
 - 长图拼接的前置是 Eagle 当前分类图片序号连续、实物可读、哈希可核、FFmpeg 与 FFprobe 可用、根目录没有同名长图。超过 65,500px 分段；GIF/动画 WebP 只以静态首帧写入 JPG，原动图不变。目标导入状态不明确时不得自动重复提交。
-- 插件：使用真实选中目录，检查切片映射、GIF 播放、长图与分段顺序、缺图提示、缩放及重新打开；在原生窗口至少连续30次用按钮和左右键翻页，核对真实商品及首尾禁用、上下滚动、滑块焦点和快速切换。浏览器模拟测试不得冒充 Eagle 原生窗口验收。
+- 插件：使用真实选中目录，检查切片映射、GIF 播放、长图与分段顺序、缺图提示、缩放及重新打开；在原生窗口至少连续30次用按钮和左右键翻页，核对真实商品及首尾禁用、上下滚动、滑块焦点和快速切换；长图和切片各在翻页后点击定位，核对 Eagle 主窗口唯一选中当前商品根目录、返回预览状态不变、子目录内容展示沿用原生设置。浏览器模拟测试不得冒充 Eagle 原生窗口验收。
 - 两台电脑分别运行 `node --test tests/*.test.mjs`；插件构建运行 `node scripts/build-eagle-plugin.mjs`。PC2 可额外使用 `node tests/eagle-plugin-browser-smoke.mjs <详情页文件夹ID>` 做 Chrome 模拟测试，**该模拟不能替代 Eagle 原生窗口测试**。
 - 发布到 GitHub 前：运行 `node scripts/audit-public.mjs` 与 `node scripts/package.mjs --tag <新标签>` 的公开包核验；不推送本机配置、素材与回执。Git commit 和 push 均须单独授权。

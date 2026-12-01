@@ -167,7 +167,7 @@ Eagle 重复弹窗处于未决、itemId 不明、同 URL 对应多个无法区�
 - [Agent 执行规范](AGENTS.md)
 - [English README](README.en.md)
 
-Eagle 插件：执行 `node scripts/build-eagle-plugin.mjs` 生成 `release/Eagle-Detail-Preview-0.2.0.eagleplugin`。V0.2.0 从单商品拼接长图或详情切片进入后支持同类目相邻商品翻页（按钮、←/→），保留缩放、滚动及 GIF 原图模式。项目的 `html3.html` 同时可以在普通浏览器中作为文件夹详情预览器使用。
+Eagle 插件：执行 `node scripts/build-eagle-plugin.mjs` 生成 `release/Eagle-Detail-Preview-0.2.1.eagleplugin`。支持同类目相邻商品翻页（按钮、←/→）、缩放、滚动及 GIF 原图模式；V0.2.1 新增「在 Eagle 中定位」，直接打开当前预览商品根目录，子文件夹内容展示沿用 Eagle 原生设置。项目的 `html3.html` 同时可以在普通浏览器中作为文件夹详情预览器使用。
 
 `chromeMode=project` 是新用户默认模式，浏览器专用 Profile 保存在被 Git 忽略的 `runtime/chrome-profile`。既有 PC1 可继续使用 `chromeMode=shared` 作为历史兼容模式，无需切换。所有登录信息、图片、配置、回执和下载依赖目录均不进入 GitHub。
 
