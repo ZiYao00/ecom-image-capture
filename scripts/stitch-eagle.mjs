@@ -5,6 +5,8 @@ import {readFileSync,existsSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {acquireProductLock} from './capture-store.mjs';
+import {holdWorkflowLock} from './workflow-lock.mjs';
+import {assertIndustryMigrationNotActive} from './eagle-industry-move.mjs';
 import {eagleArchiveRpc} from './eagle-archive.mjs';
 import {stitchEagleProduct} from './stitch-eagle-core.mjs';
 
@@ -37,7 +39,7 @@ if(!process.env.STITCH_FFPROBE&&cfg.ffprobeExecutablePath)
   process.env.STITCH_FFPROBE=cfg.ffprobeExecutablePath;
 let unlock;
 try{
-  if(!checkOnly)unlock=acquireProductLock(root,productId);
+  if(!checkOnly){holdWorkflowLock(root);assertIndustryMigrationNotActive(root);unlock=acquireProductLock(root,productId);}
   const result=await stitchEagleProduct({
     rpc:(name,args)=>eagleArchiveRpc(endpoint,name,args,name==='item_add'?90000:45000),
     productId,images:receipt.images,

@@ -10,6 +10,9 @@ import {loadJob} from './v3-job-state.mjs';
 import {holdWorkflowLock} from './workflow-lock.mjs';
 import {buildLegacyRecoveryPlan,receiptDigest,inspectPartialJournal} from './v3-recovery-core.mjs';
 import {verifyDeliveryMode} from './copy-delivery.mjs';
+import {createRecoverySourceFetcher} from './browser-response.mjs';
+import {loadHistoricalSourceEvidence} from './historical-source-evidence.mjs';
+import {sameLibraryBinding} from './library-relocation.mjs';
 import {visibleEagleItemCount,assertFingerprintInventory,syncV3StitchPartsToIndex,refreshFingerprintIndex,listWebApiItems} from './v3-fingerprint.mjs';
 import {processV3ImportedImages,eagleV2GetById} from './v3-eagle-import.mjs';
 import {eagleArchiveRpc,ensureEagleProductFolders,archiveEagleProduct,ECOM_ARCHIVE_ROOT} from './eagle-archive.mjs';
@@ -25,6 +28,7 @@ const [mode,id,sourceUrl]=argv;
 if(!['--check','--apply'].includes(mode)||!/^[0-9]{8,16}$/.test(id||'')||argv.length>3)
   throw Error('Usage: v3-resume-partial.mjs --check|--apply <productId> [originalTmallUrl]');
 const cfg=JSON.parse(readFileSync(join(root,'config','local.json'),'utf8'));
+if(!process.env.STITCH_FFPROBE&&cfg.ffprobeExecutablePath)process.env.STITCH_FFPROBE=cfg.ffprobeExecutablePath;
 if(cfg.v3Experimental!==true&&!recoveryOnly)throw Error('V3 experimental mode disabled');
 if(Number(process.versions.node.split('.')[0])<24)throw Error('Partial recovery requires Node >=24');
 const workflow=holdWorkflowLock(root);
@@ -43,7 +47,7 @@ try{
   if(registry?.workflowStatus==='complete')throw Error('Product is already complete; use verify-live, not recovery');
   const legacy=receipt.captureVersion!=='v3.1-experimental';
   if(!legacy&&!job)throw Error('V3 durable job missing');
-  const legacyPlan=legacy?buildLegacyRecoveryPlan(receipt,original):null;
+  let legacyPlan=legacy?buildLegacyRecoveryPlan(receipt,original):null;
   if(legacy&&!sourceUrl&&!job)throw Error('Legacy recovery needs the original user-provided product URL');
   const identity=canonicalProductUrl(sourceUrl||job?.url||'');
   if(identity.productId!==id||String(identity.skuId||'')!==String(receipt.skuId||'')||
@@ -56,13 +60,15 @@ try{
   if(!folders||folders.product!==receipt.folderIds?.product||
      folders.main!==receipt.folderIds?.main||folders.detail!==receipt.folderIds?.detail)
     throw Error('Recorded Eagle product folder identity changed');
+  const sourceEvidence=legacy?loadHistoricalSourceEvidence(root,original,app.libraryPath):null;
+  if(sourceEvidence)legacyPlan={...legacyPlan,sourceEvidenceSha256:sourceEvidence.evidenceSha256,exclusions:sourceEvidence.exclusions};
   const oldMap=loadMap(root,id,receipt.images);
-  if(oldMap&&oldMap.libraryPath&&oldMap.libraryPath.toLowerCase()!==app.libraryPath.toLowerCase())
+  if(oldMap&&oldMap.libraryPath&&!sameLibraryBinding(root,oldMap.libraryPath,app.libraryPath))
     throw Error('Existing map belongs to another Eagle library');
   const args={root,productId:id,url:identity.url,images:receipt.images,
     libraryPath:app.libraryPath,folderIds:folders,
     indexPath:join(root,'data','fingerprints','v3-eagle.sqlite'),
-    resumePartial:!!job,legacyPlan,
+    resumePartial:!!job,legacyPlan,fetchImage:sourceEvidence?.fetchImage||createRecoverySourceFetcher(root,receipt),
     checkLibrary:async()=>{
       const current=await rpc('get_app_info',{});
       if(!current?.libraryPath||resolve(current.libraryPath).toLowerCase()!==resolve(app.libraryPath).toLowerCase())throw Error('Active Eagle library identity changed');
@@ -78,18 +84,26 @@ try{
   // All verified positions can be reconstructed from the durable job and
   // physically read back. No CDN prefetch or import stage is needed.
   const readRpc=createV3ReadbackRpc({eagleMcpUrl:cfg.eagleMcpUrl,libraryPath:app.libraryPath});
+  const exclusions=legacyPlan?.exclusions||[];
+  const excludedNames=new Set(exclusions.map(s=>s.name));
   let postprocess=null,checked;
-  if(job?.slots?.length===receipt.images.length&&job.slots.every(s=>s.state==='verified')){
+  if(job?.slots?.length===receipt.images.length&&job.slots.every(s=>s.state==='verified'||(s.state==='excluded_noncontent'&&excludedNames.has(s.name)))){
     inspectPartialJournal(root,job,receipt.images,app.libraryPath,identity.url,legacyPlan);
-    const map=makeMap(id,job.slots.map(s=>({...s,verified:true})),{
-      libraryPath:app.libraryPath,folders:{main:folders.main,detail:folders.detail}});
+    const map=makeMap(id,job.slots.map(s=>({...s,verified:s.state==='verified'})),{
+      libraryPath:app.libraryPath,folders:{main:folders.main,detail:folders.detail},exclusions});
     const live=await readCurrentEagleProduct({rpc:readRpc,productId:id,images:receipt.images,productMap:map});
     if(live.status!=='complete'||live.invalid.length||live.missing.length)
       throw Error('Verified job originals no longer agree with live Eagle; no reimport');
     postprocess={map,live};
-    checked={status:'ready_partial_recovery',protected:live.items.length,pending:0,
+    checked={status:'ready_partial_recovery',protected:live.items.length,pending:0,excluded:exclusions.length,exclusions,
       evidence:live.items.map(s=>({name:s.name,itemId:s.id,sha256:s.sha256,kind:'verified'}))};
   }else checked=await processV3ImportedImages({...args,checkOnly:true});
+  if(checked.status!=='ready_partial_recovery'){
+    const dir=join(root,'data','reconciliations');mkdirSync(dir,{recursive:true});
+    const reportFile=join(dir,'historical-preflight-'+id+'-'+randomUUID()+'.json');
+    writeFileSync(reportFile,JSON.stringify({...checked,productId:id,receiptSha256:digest,sourceEvidenceSha256:sourceEvidence?.evidenceSha256??null},null,2)+'\n',{flag:'wx'});
+    throw Error('Historical recovery has '+(checked.blocked?.length||0)+' unresolved protected positions; '+reportFile+'; '+(checked.blocked||[]).map(b=>b.name+': '+b.error).join('; '));
+  }
   // Existing product mappings must agree with all previously verified source positions.
   for(const s of oldMap?.slots||[]){
     if(!s.itemId)continue;
@@ -97,7 +111,7 @@ try{
     if(!e||e.itemId!==s.itemId||e.sha256!==s.sha256)throw Error('Existing map conflicts with read-only recovery: '+s.name);
   }
   const preflight={productId:id,sourceCount:receipt.images.length,main:receipt.selected?.main,
-    detail:receipt.selected?.detail,protected:checked.protected,pending:checked.pending,
+    detail:receipt.selected?.detail,protected:checked.protected,pending:checked.pending,excluded:exclusions.length,exclusions,
     receiptSha256:digest,originalReceiptModified:false,resumeStage:postprocess?'postprocess_only':'slot_recovery'};
   if(mode==='--check'){
     console.log(JSON.stringify({status:checked.status,...preflight,evidence:checked.evidence,eagleWrites:0},null,2));
@@ -109,11 +123,11 @@ try{
       const imported=await processV3ImportedImages(args);
       if(imported.status!=='verified'||imported.images.length!==receipt.images.length)
         throw Error('Recovered import is not complete');
-      archive=await archiveEagleProduct({rpc:readRpc,productId:id,images:imported.images,
+      archive=await archiveEagleProduct({rpc:readRpc,productId:id,images:imported.images.filter(s=>!excludedNames.has(s.name)),
         rootName:cfg.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,apply:false});
       if(archive.status!=='complete')throw Error('Archive not physically complete: '+archive.status);
       map=makeMap(id,imported.images,{libraryPath:app.libraryPath,
-        folders:{main:folders.main,detail:folders.detail}});
+        folders:{main:folders.main,detail:folders.detail},exclusions});
       current=await readCurrentEagleProduct({rpc:readRpc,productId:id,images:receipt.images,productMap:map});
     }
     if(current.status!=='complete'||current.invalid.length||current.missing.length)
@@ -124,7 +138,6 @@ try{
     const delivery=await verifyDeliveryMode(current,receipt,registry,{apply:true});
     if(delivery.status!=='complete')throw Error('Recorded storage-mode delivery incomplete');
     if(!process.env.STITCH_FFMPEG&&cfg.ffmpegExecutablePath)process.env.STITCH_FFMPEG=cfg.ffmpegExecutablePath;
-    if(!process.env.STITCH_FFPROBE&&cfg.ffprobeExecutablePath)process.env.STITCH_FFPROBE=cfg.ffprobeExecutablePath;
     const stitch=await stitchEagleProduct({rpc:readRpc,productId:id,images:receipt.images,
       rootName:cfg.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,width:750,apply:true,outputRoot:join(root,'data','stitch-eagle')});
     if(!['complete','already_complete'].includes(stitch.status))

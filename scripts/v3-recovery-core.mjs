@@ -3,12 +3,14 @@ import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {nextState} from './v3-job-state.mjs';
+import {sameLibraryBinding} from './library-relocation.mjs';
 const key=x=>x.category+':'+x.order;
 const sha=x=>/^[a-f0-9]{64}$/.test(x||'');
 const eid=x=>/^[A-Za-z0-9_-]{8,64}$/.test(x||'');
 export const receiptDigest=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function buildLegacyRecoveryPlan(receipt,originalBytes){
-  if(receipt.captureVersion||receipt.phase!=='incomplete'||receipt.eagle!=='partially_verified'||
+  const interrupted=receipt.eagle==='uncertain_no_retry'&&Array.isArray(receipt.errors)&&receipt.errors.some(x=>/^Eagle: /.test(x));
+  if(receipt.captureVersion||receipt.phase!=='incomplete'||!(receipt.eagle==='partially_verified'||interrupted)||
      !/^\d{8,16}$/.test(receipt.productId||'')||!Array.isArray(receipt.images)||!receipt.images.length||
      !Array.isArray(receipt.eagleBatches)||!receipt.eagleBatches.length||receipt.directFallback?.length||
      !receipt.folderIds?.main||!receipt.folderIds?.detail)
@@ -17,18 +19,20 @@ export function buildLegacyRecoveryPlan(receipt,originalBytes){
   let covered=0;const allIds=[];
   for(let i=0;i<eagleBatches.length;i++){
     const b=eagleBatches[i],last=i===eagleBatches.length-1;
+    const interruptedLast=last&&interrupted&&['submitting','acknowledged'].includes(b.status);
+    const terminalPartial=last&&b.status==='partial'&&b.halted===true&&b.unsubmitted===images.length-covered-b.count;
+    const uncertain=interruptedLast||terminalPartial&&b.outcomeUncertain===true;
     if(b.index!==i+1||b.start!==covered||!Number.isInteger(b.count)||b.count<1||b.count>8||
-       covered+b.count>images.length||!['verified','partial'].includes(b.status)||
-       !Array.isArray(b.names)||b.names.length!==b.count||
-       !Array.isArray(b.ids)||b.ids.length!==b.count||b.ids.some(x=>!eid(x))||
+       covered+b.count>images.length||!Array.isArray(b.names)||b.names.length!==b.count||
+       !Array.isArray(b.ids)||b.ids.length>b.count||(!uncertain&&b.ids.length!==b.count)||b.ids.some(x=>!eid(x))||
        b.names.some((n,j)=>n!==images[covered+j]?.name)||
        (!last&&(b.status!=='verified'||b.halted))||
-       (last&&(b.status!=='partial'||b.halted!==true||b.unsubmitted!==images.length-covered-b.count)))
+       (last&&!interruptedLast&&!terminalPartial))
       throw Error('Legacy batch evidence is incomplete or inconsistent; never guess unsubmitted slots');
     allIds.push(...b.ids);covered+=b.count;
   }
   const ids=[...new Set(allIds)].sort();
-  if(JSON.stringify(ids)!==JSON.stringify([...(receipt.eagleReturnedItemIds||[])].sort())||covered>=images.length)
+  if(JSON.stringify(ids)!==JSON.stringify([...(receipt.eagleReturnedItemIds||[])].sort())||covered>images.length)
     throw Error('Legacy returned IDs or halted tail disagree with receipt');
   const slots=images.map((s,i)=>{
     if(i<covered){
@@ -39,7 +43,12 @@ export function buildLegacyRecoveryPlan(receipt,originalBytes){
       }
       return {key:key(s),kind:'historical_uncertain'};
     }
-    if(s.submissionStatus!=='not_submitted_due_to_prior_uncertain_batch'||s.verified===true||s.itemId||s.acknowledged)
+    // Legacy exceptions stopped inside the serial batch loop after durable
+    // submitting/acknowledged intent; no later batch can have been called.
+    // New and ordinary partial receipts must still carry explicit tail markers.
+    if((s.submissionStatus!=='not_submitted_due_to_prior_uncertain_batch'&&
+         !(interrupted&&['submitting','acknowledged'].includes(eagleBatches.at(-1).status)&&!s.submissionStatus))||
+       s.verified===true||s.itemId||s.acknowledged)
       throw Error('Legacy tail has no explicit zero-submission proof');
     return {key:key(s),kind:'unsubmitted'};
   });
@@ -62,11 +71,12 @@ const requiredEventStates={
   eagle_folder_link_submitting:'reuse_link_intent',
   single_eagle_import_verified:'verified',
   reuse_physical_verified:'verified',
-  protected_item_verified:'verified'
+  protected_item_verified:'verified',
+  historical_noncontent_delivery_excluded:'excluded_noncontent'
 };
 export function inspectPartialJournal(root,job,images,libraryPath,url,legacyPlan=null){
   if(!job||job.schemaVersion!==1||job.url!==url||
-     job.libraryPath?.toLowerCase()!==libraryPath?.toLowerCase()||
+     !sameLibraryBinding(root,job.libraryPath,libraryPath)||
      job.slots?.length!==images.length||
      JSON.stringify(job.recovery||null)!==JSON.stringify(legacyPlan||null))
     throw Error('Partial recovery source/library/receipt identity mismatch');
@@ -78,7 +88,7 @@ export function inspectPartialJournal(root,job,images,libraryPath,url,legacyPlan
     const s=job.slots[i],original=images[i],k=key(s);
     if(s.category!==original.category||s.order!==original.order||s.name!==original.name||s.url!==original.url||proofs.has(k))
       throw Error('Partial recovery slot/source changed');
-    proofs.set(k,{state:'planned',importIntent:false,linkIntent:false,verified:false,itemId:null,sha256:original.sha256||null});
+    proofs.set(k,{state:'planned',importIntent:false,linkIntent:false,verified:false,itemId:null,acknowledgedItemId:null,explicitAck:false,sha256:original.sha256||null});
   }
   for(const e of events){
     if(e.slotKey===null){
@@ -88,13 +98,28 @@ export function inspectPartialJournal(root,job,images,libraryPath,url,legacyPlan
     const p=proofs.get(e.slotKey);if(!p)throw Error('Unknown slot in partial recovery journal');
     if(requiredEventStates[e.event]&&e.state!==requiredEventStates[e.event])
       throw Error('Write/verification event has no matching durable state');
+    if(e.state==='excluded_noncontent'){
+      const exclusion=legacyPlan?.exclusions?.find(x=>key(x)===e.slotKey);
+      const historical=legacyPlan?.slots?.find(x=>x.key===e.slotKey);
+      if(!exclusion||historical?.kind!=='historical_uncertain'||e.event!=='historical_noncontent_delivery_excluded'||
+         JSON.stringify(e.metadata?.exclusion)!==JSON.stringify(exclusion)||p.importIntent||p.linkIntent||p.verified||p.itemId||p.sha256)
+        throw Error('Historical non-content event does not match the immutable source plan');
+      p.exclusion=exclusion;
+    }
     if(e.state)nextState(p.state,e.state);
     if(e.state==='import_intent'||e.state==='reuse_link_intent'){
       if(p.importIntent||p.linkIntent||p.verified)throw Error('Repeated or conflicting Eagle write intent');
       if(e.state==='import_intent')p.importIntent=true;
       else p.linkIntent=true;
     }
-    if(e.state==='import_acknowledged'&&!p.importIntent)throw Error('Acknowledgment without import intent');
+    if(e.state==='import_acknowledged'){
+      if(!p.importIntent||!eid(e.metadata?.itemId)||p.acknowledgedItemId)throw Error('Invalid or repeated acknowledgment');
+      p.acknowledgedItemId=e.metadata.itemId;
+    }
+    if(e.metadata&&Object.hasOwn(e.metadata,'acknowledgedItemId')){
+      if((e.metadata.acknowledgedItemId||null)!==p.acknowledgedItemId)throw Error('Acknowledged Eagle ID changed in durable journal');
+      p.explicitAck=true;
+    }
     if(e.state==='verified')p.verified=true;
     if(e.state)p.state=e.state;
     if(e.metadata?.state!==undefined){
@@ -112,7 +137,9 @@ export function inspectPartialJournal(root,job,images,libraryPath,url,legacyPlan
     const p=proofs.get(key(s));
     if(s.state!==p.state||Boolean(s.submitIntentRecorded)!==p.importIntent||
        (s.itemId||null)!==(p.itemId||null)||(s.sha256||null)!==(p.sha256||null)||
+       ((p.explicitAck||Object.hasOwn(s,'acknowledgedItemId'))&&(s.acknowledgedItemId||null)!==p.acknowledgedItemId)||
        (p.verified&&s.state!=='verified')||(!p.verified&&s.state==='verified')||
+       JSON.stringify(s.exclusion||null)!==JSON.stringify(p.exclusion||null)||
        (writeStates.has(s.state)&&!p.importIntent&&!p.linkIntent))
       throw Error('Partial recovery snapshot diverges from durable slot events: '+s.name);
   }
@@ -136,16 +163,18 @@ export function protectedSlots(images,legacyPlan=null,proofs=null){
     }
     if(p?.importIntent){
       if(!sha(p.sha256))throw Error('Prior import lacks hash: '+s.name);
-      out.set(k,{kind:'import_intent',preferredId:p.itemId,expectedSha:p.sha256});continue;
+      out.set(k,{kind:'import_intent',preferredId:p.acknowledgedItemId||p.itemId,acknowledgedItemId:p.acknowledgedItemId,expectedSha:p.sha256});continue;
     }
     if(old?.kind==='historical_uncertain')out.set(k,{kind:old.kind});
   }
   return out;
 }
-export async function proveProtectedSlot({slot,proof,index,folderId,getById,libraryPath,verifyById,validateCandidate}){
+export async function proveProtectedSlot({slot,proof,index,folderId,getById,libraryPath,verifyById,
+  getVisibleItem,checkLibrary,expectedTotal,delays}){
   if(!sha(slot.sha256)||(proof.expectedSha&&proof.expectedSha!==slot.sha256))
     throw Error('Protected slot source hash differs from original: '+slot.name);
-  const args={getById,libraryPath,expectedSha:slot.sha256,folderId,delays:[0,400,1000]};
+  const args={getById,libraryPath,expectedSha:slot.sha256,folderId,getVisibleItem,checkLibrary,expectedTotal,
+    delays:delays??[0,200,400,1000]};
   if(proof.requiredId){
     const found=await verifyById(proof.requiredId,args);
     if(!found)throw Error('Previously verified/link item no longer matches: '+slot.name);
@@ -157,8 +186,11 @@ export async function proveProtectedSlot({slot,proof,index,folderId,getById,libr
   }
   const candidates=[];
   for(const candidate of index.lookup(slot.sha256)){
-    const found=await validateCandidate(candidate,args);
-    if(found?.folders?.includes(folderId))candidates.push(found);
+    // A visible index candidate must independently prove actual target membership.
+    // Residual metadata for the acknowledgement is not a physical delivery.
+    if(!candidate.folders?.includes(folderId))continue;
+    const found=await verifyById(candidate.id,args);
+    if(found)candidates.push(found);
   }
   if(candidates.length!==1)throw Error('Submitted slot requires one exact existing target-folder match: '+slot.name+' (found '+candidates.length+')');
   return candidates[0];

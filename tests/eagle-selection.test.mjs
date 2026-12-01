@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const source=readFileSync(join(root,'html3.html'),'utf8');
-const start=source.indexOf('  // Never let Eagle');
+const start=source.indexOf('  const eaglePattern=');
 const stop=source.indexOf('  function displayEagleItems(',start);
 assert.ok(start>0&&stop>start,'Eagle helper block available');
 const helpers=source.slice(start,stop);
@@ -37,9 +37,7 @@ function mock({selected=[],selectedFolders=[],extra=[],searchResults=[],folderDe
  };
  const context={
   window:{eagle:api},
-  eaglePattern:/^(?:Tmall|Taobao)-(\d{8,16})-detail-(\d{3,4})$/,
   validExt:/\.(?:png|jpe?g|webp|gif)$/i,
-  eagleFileUrl:x=>x.fileURL,
   Error,Set,Number,String,Array
  };
  const funcs=runInNewContext(helpers+'\n({chooseEagleDetailItems,filterEagleDetailRows})',context);

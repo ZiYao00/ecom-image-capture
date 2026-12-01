@@ -75,17 +75,29 @@ export async function listFolderItems(rpc,id) {
   }
   throw Error('Eagle folder exceeds safe readback pagination limit');
 }
+// Positive independent folder enumeration; direct metadata alone is insufficient.
+export function findVisibleFolderMember(items,itemId,folderId){
+  if(!Array.isArray(items)||!itemId||!folderId)throw Error('Invalid visible folder member query');
+  const rows=items.filter(x=>x?.id===itemId);
+  if(rows.length>1)throw Error('Duplicate visible folder member: '+itemId);
+  const item=rows[0];
+  return item&&item.isDeleted!==true&&Array.isArray(item.folders)&&item.folders.includes(folderId)?item:null;
+}
 export async function readCurrentEagleProduct({rpc,productId,images,rootName=null,inspectFile=hashEagleFile,productMap=undefined}) {
   if(typeof rpc!=='function'||typeof inspectFile!=='function')throw Error('Missing Eagle reader');
-  const groups=expectedProductItems(images,productId);
+  const originalGroups=expectedProductItems(images,productId);
   const map=productMap===undefined?loadMap(projectRoot,productId,images):productMap;
   if(map)validateMap(map,images);
   const positions=new Map((map?.slots||[]).map(s=>[s.category+':'+s.order,s]));
+  const excluded=(map?.slots||[]).filter(s=>s.resolution==='excluded_noncontent');
+  const excludedKeys=new Set(excluded.map(s=>s.category+':'+s.order));
+  const groups=Object.fromEntries(['main','detail'].map(c=>[c,originalGroups[c].filter(s=>!excludedKeys.has(s.category+':'+s.order))]));
   const roots=await rpc('folder_get',{getAllHierarchy:true,fullDetails:true});
   const folder=findProductArchive(roots,productId,{rootName});
   const base={productId:String(productId),status:'folders_missing',
     rootName:folder?.rootName||rootName||null,folders:folder,sourceMode:map?'product_map':'legacy_names',
     expected:{main:groups.main.length,detail:groups.detail.length},
+    ...(excluded.length?{historicalExpected:{main:originalGroups.main.length,detail:originalGroups.detail.length},excluded:excluded.map(s=>s.exclusion)}:{}),
     counts:{main:0,detail:0},missing:[],invalid:[],formatChanges:[],unrelated:[],items:[]};
   if(!folder||!folder.mainFolderId||!folder.detailFolderId){
     base.missing=[...groups.main,...groups.detail].map(x=>x.name);
@@ -104,7 +116,10 @@ export async function readCurrentEagleProduct({rpc,productId,images,rootName=nul
       if(!a?.id||seenIDs.has(a.id))throw Error('Eagle returned duplicated/invalid itemId');
       seenIDs.add(a.id);
     }
-    for(const image of groups[category]){
+    for(const e of excluded.filter(s=>s.category===category)){
+      if(list.some(item=>item.name===e.name&&item.isDeleted!==true))base.invalid.push({name:e.name,reason:'excluded_source_now_has_physical_name'});
+    }
+    for(const [displayIndex,image] of groups[category].entries()){
       const position=positions.get(category+':'+image.order);
       const matches=map?(position?.itemId?list.filter(x=>x.id===position.itemId):[]):
         list.filter(x=>x.name===image.name);
@@ -128,6 +143,7 @@ export async function readCurrentEagleProduct({rpc,productId,images,rootName=nul
           base.formatChanges.push({name:image.name,originalExt,actualExt});
         base.items.push({id:item.id,name:image.name,eagleName:item.name,category,order:image.order,
           resolution:position?.resolution||(item.name===image.name?'imported':'reused'),sourceUrl:image.url,ext:actualExt,
+          ...(excluded.length?{displayOrder:displayIndex+1}:{}),
           width:item.width,height:item.height,folderId:fid,...verified});
         base.counts[category]++;
       }catch(e){base.invalid.push({name:image.name,reason:String(e.message||e).slice(0,220)});}

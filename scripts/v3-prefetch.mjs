@@ -99,3 +99,76 @@ export function saveCacheFile(root,productId,slot,result){
   if(statSync(dest).size!==result.size)throw Error('V3 cache physical write incomplete');
   return dest;
 }
+
+// C3 V2 preflight: HEAD metadata only, not a downloader or byte proof.
+export const SOURCE_METADATA_LIMIT=512;
+function metadataState(row){
+  if(row.httpStatus===404||row.httpStatus===410)return 'unavailable';
+  if(row.httpStatus===200&&typeof row.mime==='string'&&/^image\//i.test(row.mime)&&
+     (row.contentLength===null||Number.isSafeInteger(row.contentLength)&&row.contentLength>=12))
+    return 'reachable';
+  return 'unknown';
+}
+export function classifySourceMetadataRows(rows){
+  if(!Array.isArray(rows)||!rows.length||rows.length>SOURCE_METADATA_LIMIT||
+     rows.some(x=>!x||!imageUrlAllowed(x.url)||x.state!==metadataState(x)))return 'needs_review';
+  if(rows.every(x=>x.state==='reachable'))return 'metadata_ready';
+  const healthyOrigins=new Set(rows.filter(x=>x.state==='reachable').map(x=>new URL(x.url).origin));
+  const unavailable=rows.filter(x=>x.state==='unavailable');
+  // A failed source is local only with a healthy same-origin peer and
+  // no ambiguous response, transport failure or rate limit.
+  if(unavailable.length&&healthyOrigins.size&&rows.every(x=>x.state!=='unknown')&&
+     unavailable.every(x=>healthyOrigins.has(new URL(x.url).origin)))return 'local_unavailable';
+  return 'needs_review';
+}
+export function isLocalSourceMetadataFailure(report){
+  if(report?.schemaVersion!==1||report.method!=='HEAD'||report.bodyDownloaded!==false||
+     report.stage!=='pre_eagle'||report.status!=='local_unavailable'||
+     !Number.isSafeInteger(report.expected)||report.expected<1||
+     !Array.isArray(report.rows)||report.rows.length!==report.expected||
+     report.rows.some(r=>!r||!['main','detail'].includes(r.category)||!Number.isInteger(r.order)||r.order<1||
+       typeof r.name!=='string'||!r.name)||
+     new Set(report.rows.map(r=>r.name)).size!==report.expected||
+     new Set(report.rows.map(r=>r.category+':'+r.order)).size!==report.expected)return false;
+  return classifySourceMetadataRows(report.rows)==='local_unavailable';
+}
+export async function preflightSourceMetadata(slots,{fetchFn=fetch,concurrency=3,totalTimeoutMs=45000,requestTimeoutMs=8000}={}){
+  if(!Array.isArray(slots)||!slots.length||slots.some(s=>!s||!imageUrlAllowed(s.url)||
+      !['main','detail'].includes(s.category)||!Number.isInteger(s.order)||s.order<1||typeof s.name!=='string'||!s.name)||
+      new Set(slots.map(s=>s.name)).size!==slots.length||
+      new Set(slots.map(s=>s.category+':'+s.order)).size!==slots.length)
+    throw Error('Invalid metadata preflight source list');
+  if(!Number.isInteger(concurrency)||concurrency<1||concurrency>4||
+     !Number.isInteger(totalTimeoutMs)||totalTimeoutMs<1||totalTimeoutMs>60000||
+     !Number.isInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>15000)
+    throw Error('Invalid source metadata budget');
+  const report={schemaVersion:1,stage:'pre_eagle',method:'HEAD',bodyDownloaded:false,expected:slots.length};
+  if(slots.length>SOURCE_METADATA_LIMIT)
+    return {...report,status:'needs_review',reason:'source_count_budget_exceeded',rows:[]};
+  const urls=[...new Set(slots.map(s=>s.url))],results=new Map(),deadline=Date.now()+totalTimeoutMs;
+  let cursor=0;
+  const worker=async()=>{
+    while(cursor<urls.length){
+      const url=urls[cursor++];
+      const row={url,httpStatus:null,mime:null,contentLength:null,state:'unknown'};
+      const remaining=deadline-Date.now();
+      if(remaining<=0){results.set(url,{...row,reason:'metadata_budget_exhausted'});continue}
+      try{
+        const res=await fetchFn(url,{method:'HEAD',headers:BROWSER_IMAGE_HEADERS,redirect:'error',
+          signal:AbortSignal.timeout(Math.max(1,Math.min(remaining,requestTimeoutMs)))});
+        const length=res.headers.get('content-length');
+        row.httpStatus=res.status;
+        row.mime=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()||null;
+        row.contentLength=length===null?null:/^\d+$/.test(length)?Number(length):-1;
+        row.state=metadataState(row);
+      }catch{row.reason='metadata_transport_or_timeout'}
+      results.set(url,row);
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(concurrency,urls.length)},()=>worker()));
+  const rows=slots.map(s=>({name:s.name,category:s.category,order:s.order,...results.get(s.url)}));
+  return {...report,status:classifySourceMetadataRows(rows),rows,uniqueRequests:urls.length,
+    reachable:rows.filter(x=>x.state==='reachable').length,
+    unavailable:rows.filter(x=>x.state==='unavailable').length,
+    unknown:rows.filter(x=>x.state==='unknown').length};
+}

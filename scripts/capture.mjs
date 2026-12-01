@@ -9,10 +9,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { chromeConnection } from './chrome-connection.mjs';
+import {createBrowserResponseScope,browserResponseConnection,collectBrowserResponses,prepareBrowserPathItem} from './browser-response.mjs';
 import { reconcileEagleItems } from './eagle-reconcile.mjs';
 import {repairCopyState} from './recovery-core.mjs';
 import {captureSummary,updateProduct,readRegistry,acquireProductLock} from './capture-store.mjs';
-import {resolveOutputRoot} from './capture-policy.mjs';
+import {resolveOutputRoot,classifyObservedSource,projectCompleteSnapshot,normalizeCdnImageVariant as normalize,assessBrowserDeliverySelection} from './capture-policy.mjs';
 import {generateDetailPreview} from './html-preview.mjs';
 import {archiveEagleProduct, ensureEagleProductFolders, ECOM_ARCHIVE_ROOT, eagleArchiveRpc} from './eagle-archive.mjs';
 import {storageModeFromConfig, eagleOnlyReceiptState} from './storage-mode.mjs';
@@ -21,9 +22,9 @@ import {importEagleInBatches} from './eagle-batch.mjs';
 import {evaluateInNavigatedTab} from './chrome-navigation.mjs';
 import {sourceCandidates} from './eagle-source-index.mjs';
 import {resolveV2ReuseWithReadback,associateConfirmedReuse} from './eagle-reuse-resolution.mjs';
-import {prefetchOriginalRepresentation} from './v3-prefetch.mjs';
-import {listFolderItems,hashEagleFile,verifyEaglePhysicalFile,readCurrentEagleProduct} from './eagle-current.mjs';
-import {makeMap,saveMap} from './eagle-product-map.mjs';
+import {prefetchOriginalRepresentation,preflightSourceMetadata} from './v3-prefetch.mjs';
+import {listFolderItems,findVisibleFolderMember,hashEagleFile,verifyEaglePhysicalFile,readCurrentEagleProduct} from './eagle-current.mjs';
+import {makeMap,saveMap,compactMap} from './eagle-product-map.mjs';
 import {mirrorEagleMap} from './eagle-map-mirror.mjs';
 import {processV3ImportedImages,eagleV2GetById} from './v3-eagle-import.mjs';
 import {visibleEagleItemCount,syncV3StitchPartsToIndex,assertFingerprintInventory,refreshFingerprintIndex,listWebApiItems} from './v3-fingerprint.mjs';
@@ -32,11 +33,11 @@ import {syncIndustryAfterProductComplete} from './industry-eagle.mjs';
 import {classifyProductTitle,isConfidentClassification} from './industry-core.mjs';
 import {assertIndustryMigrationNotActive} from './eagle-industry-move.mjs';
 import {holdWorkflowLock} from './workflow-lock.mjs';
+import {assertIsolatedSelection} from './batch-isolation.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-const normalize = s => s.replace(/(\.png|\.jpe?g)_q\d+\.jpg_\.webp$/i, '$1')
-  .replace(/(\.png|\.jpe?g)_\d+x\d+.*$/i, '$1');
+// CDN variant normalization is shared with the browser-observation policy.
 const isCdn = u => /^https:\/\/(?:[a-z0-9-]+\.)*(?:alicdn\.com|taobaocdn\.com|tbcdn\.cn)\//i.test(u);
 const isPlatform = u => /!!600000000\d+/.test(u) || /\/600000000\d+\//.test(u);
 // Note on image identity: URLs look like
@@ -56,7 +57,8 @@ const unique = (images, type) => {
   for (const im of images) {
     // Main images have always been normalized; keep that behaviour unchanged.
     const url = type === 'main' ? normalize(cleanUrl(im.url)) : cleanUrl(im.url);
-    if (!url || (type === 'detail' && isPlatform(url))) continue;
+    if (!url || (type === 'detail' && (isPlatform(url)||
+      classifyObservedSource(im,type).validity==='noncontent'))) continue;
     // Detail images repeat as CDN size/quality variants of one file. Normalize only the
     // known size suffix for the dedup key; keep the exact loaded URL for download.
     // ~crop,x,y,w,h~ segments are distinct parts of a long image and MUST NOT collapse.
@@ -129,14 +131,22 @@ if (args[0] === '--self-test') {
     throw Error('Crop-segment self-test failed: long-image parts must stay separate');
   if (unique([{url:sizeA},{url:sizeB}], 'detail').length !== 1)
     throw Error('Size-variant self-test failed: same asset must collapse');
-  console.log('PASS: URL parsing, deduplication, platform filter, crop segments, size variants');
+  const pixelUrl='https://img.alicdn.com/imgextra/placeholder.gif';
+  const pixel={url:pixelUrl,currentSrc:pixelUrl,width:1,height:1,complete:true};
+  if(unique([pixel,{url:detA}], 'detail').length!==1||unique([pixel], 'main').length!==1||
+     unique([{...pixel,complete:false}], 'detail').length!==1||
+     unique([{...pixel,currentSrc:detA}], 'detail').length!==1||
+     unique([{...pixel,width:0,height:0}], 'detail').length!==1)
+    throw Error('Only confirmed loaded detail pixels may be excluded');
+  console.log('PASS: URL parsing, deduplication, platform filter, crop segments, size variants, one-pixel detail exclusion');
   process.exit(0);
 }
 if (args[0] === '--help' || args.length < 1) {
   console.log('node scripts/capture.mjs "<complete Tmall item URL>" ["<output root>"]');
   console.log('node scripts/capture.mjs --copy-only <itemId> ["<output root>"]');
   console.log('node scripts/capture.mjs --resume-existing <itemId> ["<output root>"]');
-  console.log('node scripts/capture.mjs --dry-run "<complete Tmall item URL>" # scan only; no Eagle or receipt writes');
+  console.log('node scripts/capture.mjs --dry-run "<complete Tmall item URL>" # scan and metadata preflight only; no Eagle or receipt writes');
+  console.log('node scripts/capture.mjs --dry-run-browser-responses "<complete Tmall item URL>" # staged response proof only; no Eagle or receipt writes');
   console.log('node scripts/capture.mjs --self-test');
   process.exit(args[0] === '--help' ? 0 : 2);
 }
@@ -164,7 +174,8 @@ if (args[0] === '--copy-only') {
   console.log(JSON.stringify({ status:receipt.phase, ...copy }, null, 2));
   process.exit(receipt.phase==='success' ? 0 : 2);
 }
-const dryRun = args[0] === '--dry-run';
+const responseCheck = args[0] === '--dry-run-browser-responses';
+const dryRun = args[0] === '--dry-run'||responseCheck;
 const resumeExisting = args[0] === '--resume-existing';
 const v3Capture = args[0] === '--v3';
 if(v3Capture&&config.v3Experimental!==true)
@@ -185,7 +196,11 @@ const destRoot=dryRun?null:resolveOutputRoot(root,explicitRoot,config.outputRoot
 if(!dryRun && indexedBefore?.status==='success')throw Error('Already completed in captures.json; do not duplicate Eagle import');
 if(!dryRun&&indexedBefore?.outputDir&&resolve(indexedBefore.outputDir)!==resolve(destRoot,productId))
   throw Error('Existing registry output directory differs from requested output');
-const chromeLink = chromeConnection(root, config);
+const baseChromeLink = chromeConnection(root, config);
+const browserResponseEnabled=!v3Capture&&(responseCheck||config.browserResponseFallback===true);
+if(browserResponseEnabled&&baseChromeLink.mode!=='project')throw Error('Browser response trial requires dedicated project Chrome');
+const responseScope=browserResponseEnabled?createBrowserResponseScope(root,productId):null;
+const chromeLink=responseScope?browserResponseConnection(root,baseChromeLink,responseScope):baseChromeLink;
 const eagleUrl = process.env.EAGLE_MCP_URL || config.eagleMcpUrl;
 if (!dryRun && !eagleUrl) throw Error('Eagle MCP URL missing');
 const dir = join(root, 'data', 'runs', 'stable-' + productId);
@@ -211,7 +226,7 @@ const receipt = resumeExisting ? {
 };
 receipt.storageMode=receipt.storageMode||storageModeFromConfig(config);
 receipt.autoStitchEnabled = config.autoStitch !== false;
-if (resumeExisting) delete receipt.debug;
+if (resumeExisting) {delete receipt.debug;delete receipt.sourcePreflight;delete receipt.browserResponses;}
 const save = () => {if(!dryRun)receiptSave(receiptPath, receipt)};
 const mark = label => {receipt.timings[label] = ms();save();};
 save();
@@ -362,8 +377,26 @@ function scanProduct() {
         clickDetail();detailClicked=true;position=0;await sleep(550);
       } else if(Date.now()-lastProgress>14000)break;
     }
-    const main=mainEls().map(el=>({url:imgUrl(el),width:el.naturalWidth,height:el.naturalHeight}));
-    const detail=detailEls().map(el=>({url:imgUrl(el),width:el.naturalWidth,height:el.naturalHeight}));
+    // Revisit unloaded image elements within the existing scan deadline.
+    const priorSignature=signature(detailEls());
+    const revisitDeadline=Math.min(started+maxTimeMs,Date.now()+8000);
+    const notLoaded=el=>!el.complete||el.naturalWidth<1||el.naturalHeight<1;
+    for(const el of [...mainEls(),...detailEls()].filter(el=>isMerchantUrl(imgUrl(el))&&notLoaded(el))){
+      if(Date.now()>=revisitDeadline)break;
+      el.scrollIntoView({block:'center',behavior:'instant'});scrollMoves++;
+      const until=Math.min(revisitDeadline,Date.now()+750);
+      while(notLoaded(el)&&Date.now()<until)await sleep(150);
+    }
+    if(signature(detailEls())!==priorSignature)stable=0;
+    const main=mainEls().map(el=>({url:imgUrl(el),width:el.naturalWidth,height:el.naturalHeight,
+      currentSrc:el.currentSrc,complete:el.complete}));
+    const detail=detailEls().map(el=>{
+       const url=imgUrl(el);
+       // A loaded 1x1 resource is a tracking/placeholder pixel, not a product image.
+       // Never drop 0x0, unloaded, or uncertain URLs based only on their dimensions.
+       return {url,width:el.naturalWidth,height:el.naturalHeight,
+         currentSrc:el.currentSrc,complete:el.complete};
+     });
     const finalDetailEls=detailEls();
     for(let i=0;i<detail.length;i++)if(!detail[i].url&&!isCertificationImage(finalDetailEls[i]))unresolvedImageIndices.push(i+1);
     const platformDetail=detail.filter(d=>platformPattern.test(d.url)).length;
@@ -384,13 +417,15 @@ function scanProduct() {
       captcha:!!document.querySelector('[id*="captcha"],iframe[src*="captcha"],[class*="captcha"]'),
       main,detail,metrics:{
         scanMs:totalTime(),scrollMoves,detailNodes:detail.length,
-        merchantDetail,platformDetail,excludedCertification:finalDetailEls.filter(isCertificationImage).length,unresolvedImageIndices,
+        merchantDetail,platformDetail,excludedCertification:finalDetailEls.filter(isCertificationImage).length,
+        unresolvedImageIndices,
         stableAtTail:stable>=2,peakNodes,peakReady
       },debug
     };
   })();
 }
 let selection=[],page;
+const browserProofs=new Map();
 try {
   proc=spawn(process.execPath,chromeLink.args,
     {windowsHide:true,env:{...process.env,CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS:'1'}});
@@ -430,7 +465,10 @@ try {
    ));
   mark('pageScanned');
   receipt.title=page.title;
-  receipt.scan=page.metrics;
+  receipt.scan={...page.metrics,excludedOnePixelDetails:page.detail
+     .filter(x=>cleanUrl(x.url)&&!isPlatform(cleanUrl(x.url))&&classifyObservedSource(x,'detail').validity==='noncontent')
+     .map(x=>({url:x.url,currentSrc:x.currentSrc,complete:x.complete,width:x.width,height:x.height,
+       reason:'loaded_exact_one_pixel'}))};
   if(page.accessAbnormal)throw Error('Tmall access abnormal; keep the product tab; use the complete original URL to inspect');
   if(page.host!=='detail.tmall.com' || page.login || page.captcha)
     throw Error('Unexpected domain, login prompt or captcha');
@@ -443,16 +481,42 @@ try {
     throw Error('Main/detail images incomplete: main='+mains.length+' detail='+details.length+
       ' unresolved='+page.metrics.unresolvedImageIndices.length+' tailStable='+page.metrics.stableAtTail);
   }
-  selection=[...mains,...details];
-  receipt.phase='selection_ready';receipt.selected={main:mains.length,detail:details.length};
-  receipt.images=selection.map(x=>({category:x.category,order:x.order,url:x.url,
+  const proposed=[...mains,...details].map(x=>({category:x.category,order:x.order,url:x.url,
     name:'Tmall-'+productId+'-'+x.category+'-'+String(x.order).padStart(3,'0')}));
+  receipt.selected={main:mains.length,detail:details.length};
+  if(!v3Capture){
+    const observed=assessBrowserDeliverySelection(proposed,{main:page.main,detail:page.detail});
+    receipt.scan.browserReadiness=observed;
+    if(observed.status!=='browser_observed')
+      throw Error('Main/detail images incomplete: selected browser observations unresolved='+observed.unresolved);
+    // No Eagle folder creation or item_add before metadata preflight.
+    receipt.sourcePreflight=await preflightSourceMetadata(proposed);
+    if(receipt.sourcePreflight.status==='local_unavailable'){
+      if(!responseScope)
+        throw Error('Source metadata preflight unavailable: '+receipt.sourcePreflight.unavailable+' selected source(s)');
+      if(config.ffprobeExecutablePath&&!process.env.STITCH_FFPROBE)process.env.STITCH_FFPROBE=config.ffprobeExecutablePath;
+      try{
+        const checked=await collectBrowserResponses({scope:responseScope,pageId:ownPage,chrome,
+          slots:proposed,browserReadiness:observed,sourcePreflight:receipt.sourcePreflight});
+        receipt.browserResponses=checked;
+        for(const p of checked.proofs)browserProofs.set(p.name,p);
+      }catch(error){
+        receipt.browserResponses={status:'needs_review',error:String(error.message||error).slice(0,300)};
+        throw Error('Browser response proof failed before Eagle writes: '+receipt.browserResponses.error);
+      }
+    }else if(receipt.sourcePreflight.status!=='metadata_ready')
+      throw Error('Source metadata preflight needs review: '+receipt.sourcePreflight.status);
+    mark('sourceMetadataReady');
+  }
+  if(!dryRun&&process.env.ECOM_ISOLATED_BATCH_JOURNAL)await assertIsolatedSelection(root,process.env.ECOM_ISOLATED_BATCH_JOURNAL,productId,proposed);
+  selection=[...mains,...details];
+  receipt.phase='selection_ready';receipt.images=proposed;
   mark('selectionReady');
 }catch(e) {
   receipt.errors.push('Chrome: '+String(e?.message||e).slice(0,750));
   receipt.phase='incomplete_before_eagle';
   // Keep the owned diagnostic tab open after incomplete scanning instead of reopening it.
-  if(ownPage!==null){receipt.leftPageOpen=true;pageWasLeftOpen=true;}
+  if(ownPage!==null&&!dryRun){receipt.leftPageOpen=true;pageWasLeftOpen=true;}
   save();
 }finally {
   if(ownPage!==null && !pageWasLeftOpen){
@@ -463,14 +527,15 @@ try {
 if(!selection.length) {
   receipt.totalMs=ms();save();
   if(!dryRun)await updateProduct(root,captureSummary(receipt,{url:resumeExisting?(indexedBefore?.url||url.href):url.href,outputDir:resolve(destRoot,productId)}));
-  console.log(JSON.stringify({status:receipt.phase,productId,scan:receipt.scan,
+  console.log(JSON.stringify({status:receipt.phase,productId,scan:receipt.scan,sourcePreflight:receipt.sourcePreflight,
+    selected:receipt.selected,browserResponses:receipt.browserResponses,eagle:receipt.eagle,receiptModified:!dryRun,
     error:receipt.errors[0],pageKeptOpen:pageWasLeftOpen,receipt:receiptPath,totalMs:ms()},null,2));
   process.exit(2);
 }
 if(dryRun){
   console.log(JSON.stringify({status:'dry_run_complete',productId,title:receipt.title,
     main:receipt.selected.main,detail:receipt.selected.detail,
-    scan:receipt.scan,eagle:'not_called',receiptModified:false,totalMs:ms()},null,2));
+    scan:receipt.scan,sourcePreflight:receipt.sourcePreflight,browserResponses:receipt.browserResponses,eagle:'not_called',receiptModified:false,totalMs:ms()},null,2));
   process.exit(0);
 }
 assertIndustryMigrationNotActive(root);
@@ -541,13 +606,48 @@ try {
   if(!folders)throw Error('Cannot verify Eagle category folders before import');
   receipt.folderIds=folders;save();
   const planned=receipt.images.map(x=>({...x,website:canonical}));
+  const browserDigests=new Map([...browserProofs].map(([name,p])=>[name,p.sha256]));
+  // Independent visible folder snapshots, scoped to one batch and refreshed
+  // after reuse resolution. Avoid scanning the whole library per image.
+  const batchMemberSnapshots=new Map();let memberSnapshotBatch=null;
+  const batchFolderMembers=async(batchIndex,folderId,useWeb=false)=>{
+    if(memberSnapshotBatch!==batchIndex){batchMemberSnapshots.clear();memberSnapshotBatch=batchIndex;}
+    const key=batchIndex+':'+folderId+':'+useWeb;
+    if(!batchMemberSnapshots.has(key)){
+      await assertSameLibrary();
+      batchMemberSnapshots.set(key,await listFolderItems(useWeb?webReuseRpc:scopedRpc,folderId));
+    }
+    return batchMemberSnapshots.get(key);
+  };
   const batchResult=await importEagleInBatches(planned,{
-    add:async items=>{await assertSameLibrary();return eagleRpc('item_add',{items},180000);},
+    add:async items=>{
+      await assertSameLibrary();
+      const payload=items.map(item=>{
+        const proof=browserProofs.get(item.name);
+        return proof?prepareBrowserPathItem(item,proof,responseScope):item;
+      });
+      return eagleRpc('item_add',{items:payload},180000);
+    },
     read:ids=>eagleRpc('item_get',{ids,fullDetails:true},60000),
     exists:(path,record)=>{try{
       return !!verifyEaglePhysicalFile({id:record?.itemId,name:record?.name,filePath:path});
     }catch{return false}},
     batchSize:8,folderIds:folders,
+    proveRecord:async (record,{batchIndex,folderId})=>{
+      // Require independently enumerated target membership, not just an
+      // acknowledged ID and a readable temporary file.
+      if(!folderId)throw Error('Missing target folder for Eagle confirmation');
+      let member=findVisibleFolderMember(await batchFolderMembers(batchIndex,folderId),record.itemId,folderId);
+      if(!member)member=findVisibleFolderMember(await batchFolderMembers(batchIndex,folderId,true),record.itemId,folderId);
+      if(!member||member.name!==(record.eagleName||record.name)||member.width!==record.savedWidth||member.height!==record.savedHeight)throw Error('Eagle target member not independently verified');
+      const proof=await hashEagleFile(member);
+      await assertSameLibrary();
+      if(resolve(proof.filePath).toLowerCase()!==resolve(record.filePath).toLowerCase())throw Error('Eagle member physical path changed');
+      if((record.sha256&&record.sha256!==proof.sha256)||
+          (browserDigests.has(record.name)&&browserDigests.get(record.name)!==proof.sha256))
+        throw Error('Previously proven asset digest changed');
+      return proof;
+    },
     resolveReused:async ({group,submitted,records,unverified,batchIndex})=>{
       if(!unverified.length){
         for(const x of records.filter(x=>x.verified)){
@@ -558,7 +658,7 @@ try {
       }
       await assertSameLibrary();
       const resolved=await resolveV2ReuseWithReadback({missing:unverified,
-        knownSources:sourceIndex,folderIds:folders,inspect:hashEagleFile,
+        knownSources:sourceIndex,folderIds:folders,inspect:hashEagleFile,knownDigests:browserDigests,
         listMcp:id=>listFolderItems(scopedRpc,id),
         listWeb:async id=>{await assertSameLibrary();return listFolderItems(webReuseRpc,id);},
         budget:reuseHashBudget,
@@ -576,10 +676,11 @@ try {
         ['fallback_hash_mismatch','fallback_metadata_invalid','ambiguous_shared_items','source_hash_no_match'].includes(x.reason))
         .map(x=>x.name));
       const remaining=unverified.filter(x=>
-        resolved.unresolved.some(r=>r.name===x.name)&&!hard.has(x.name));
+        resolved.unresolved.some(r=>r.name===x.name)&&!hard.has(x.name)&&!browserDigests.has(x.name));
       const linked=remaining.length?await associateConfirmedReuse({
         missing:remaining,submitted,knownSources:sourceIndex,folderIds:folders,
         readByIds:ids=>eagleRpc('item_get',{ids,fullDetails:true},60000),
+        readFolder:async folderId=>{await assertSameLibrary();return listFolderItems(scopedRpc,folderId);},
         inspect:hashEagleFile,
         linkToFolder:(ids,folderIds)=>eagleRpc('item_add_to_folders',{ids,folders:folderIds},60000),
         journal:async step=>{
@@ -590,17 +691,21 @@ try {
       }):{resolved:[],unresolved:[]};
       resolved.resolved.push(...linked.resolved);
       resolved.unresolved=[...resolved.unresolved.filter(x=>
-        hard.has(x.name)),...linked.unresolved];
+        hard.has(x.name)||browserDigests.has(x.name)),...linked.unresolved];
       for(const x of [...records.filter(x=>x.verified),...resolved.resolved]){
         const known=sourceIndex.get(x.url)||[];
         if(x.itemId&&!known.includes(x.itemId))sourceIndex.set(x.url,[...known,x.itemId]);
       }
       return resolved;
     },
-    record:async batch=>{
+    record:async (batch,completedRecords)=>{
       const prior=receipt.eagleBatches[batch.index-1];
       receipt.eagleBatches[batch.index-1]={...prior,...batch};
       receipt.eagleReturnedItemIds=[...new Set(receipt.eagleBatches.flatMap(x=>x?.ids||[]))];
+      if(completedRecords?.length){
+        const byName=new Map(completedRecords.map(x=>[x.name,x]));
+        receipt.images=planned.map(x=>({...x,...byName.get(x.name)}));
+      }
       save();
     }
   });
@@ -666,6 +771,10 @@ try{
     const proof=cache.get(item.id);
     if(image.resolution==='reused'&&image.eagleName!==item.name)
       throw Error('Eagle reused item changed its global name');
+    if(image.sha256&&image.sha256!==proof.sha256){
+      image.verified=false;
+      throw Error('Previously recorded physical digest changed: '+image.name);
+    }
     image.sha256=proof.sha256;
     image.filePath=proof.filePath;
     image.eagleName=item.name;
@@ -680,8 +789,19 @@ try{
   });
   if(independent.status!==mapping.status||independent.invalid.length)
     throw Error('Product mapping conflicts with independent Eagle verification');
+  // Complete fresh captures must agree with the shared read-only delivery view
+  // and the unchanged V1 plugin interface before publishing the map.
+  let deliveryView=null;
+  if(independent.status==='complete'){
+    deliveryView=projectCompleteSnapshot({productId,images:receipt.images,snapshot:independent});
+    for(const category of ['main','detail']){
+      if(JSON.stringify(deliveryView.previewMaps[category])!==JSON.stringify(compactMap(mapping,category)))
+        throw Error('Delivery preview disagrees with the V1 product map');
+    }
+  }
   const saved=saveMap(root,mapping);
-  receipt.productMap={status:mapping.status,path:saved.path,sourceMode:'product_map'};
+  receipt.productMap={status:mapping.status,path:saved.path,sourceMode:'product_map',
+    ...(deliveryView?{deliveryView:{version:1,status:deliveryView.status,verified:deliveryView.verified}}:{})};
   if(mapping.status==='complete'&&receipt.archive?.status==='complete'){
     const mirror=await mirrorEagleMap({
       rpc:(name,params)=>v3ReadbackRpc ? v3ReadbackRpc(name,params) : eagleRpc(name,params,60000),map:mapping,apply:true});

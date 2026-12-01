@@ -1,5 +1,6 @@
 // Deterministic, side-effect-free input and preflight state for the serial batch runner.
 import {canonicalProductUrl} from './capture-store.mjs';
+import {isLocalSourceMetadataFailure} from './v3-prefetch.mjs';
 export function parseBatchUrls(content,{maxItems=40}={}){
  if(typeof content!=='string'||content.length>250000)throw Error('Invalid or oversized batch file');
  const source=content.replace(/^\uFEFF/,'').trim();
@@ -43,14 +44,16 @@ export function classifyBatchProduct(entry,existing,receiptExists,receipt=null,j
 
 export function parseBatchOptions(args){
  if(!Array.isArray(args)||!args[0]||args[0].startsWith('--'))throw Error('Missing batch input file');
- let mode='--check',engine='v2',modeSeen=false,engineSeen=false;
+ let mode='--check',engine='v2',modeSeen=false,engineSeen=false,isolatePrior=null;
  for(let i=1;i<args.length;i++){
   const a=args[i];
   if(['--check','--apply'].includes(a)&&!modeSeen){mode=a;modeSeen=true;continue}
   if(a==='--engine'&&!engineSeen&&['v2','v3'].includes(args[i+1])){engine=args[++i];engineSeen=true;continue}
+  if(a==='--isolate-prior'&&isolatePrior===null&&/^\d{8,16}$/.test(args[i+1]||'')){isolatePrior=args[++i];continue}
   throw Error('Invalid batch option: '+a);
  }
- return {file:args[0],mode,engine};
+ if(isolatePrior&&engine!=='v2')throw Error('Prior isolation supports V2 only');
+ return {file:args[0],mode,engine,...(isolatePrior?{isolatePrior}:{})};
 }
 export const BATCH_BUDGETS=Object.freeze({capture:600000,recovery:2400000,read:240000,index:310000});
 // Only old persisted attempts/jobs can block a later batch; unrelated legacy
@@ -74,8 +77,20 @@ export function collectBatchBarriers({journals=[],jobs=[],products={}}={}){
  }
  return [...out.values()];
 }
+// Only a finished V2 original-image delivery with a specific read-only
+// FFprobe timeout may enter the separate stitch-only recovery path.
+export function isV2StitchProbeTimeout(attempt){
+ const r=attempt?.receipt,s=r?.postprocess?.stitch;
+ return !!(!attempt?.uncertainProcess&&[0,2].includes(attempt?.code)&&r&&!r.captureVersion&&
+   r.phase==='success'&&r.eagle==='verified'&&r.autoStitchEnabled===true&&
+   r.archive?.status==='complete'&&r.productMap?.status==='complete'&&r.productMap?.mirrorStatus==='complete'&&
+   Array.isArray(r.images)&&r.images.length>0&&r.images.length===r.selected?.main+r.selected?.detail&&
+   r.images.every(x=>x.verified===true&&x.itemId&&/^[a-f0-9]{64}$/.test(x.sha256||''))&&
+   Array.isArray(r.eagleBatches)&&r.eagleBatches.length>0&&r.eagleBatches.every(b=>b.status==='verified')&&
+   s?.status==='needs_read_only_review'&&/ffprobe(?:\.exe)? failed:.*ETIMEDOUT/i.test(s.error||''));
+}
 export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow,canRecover,
-  refreshIndex,verifyDelivery,canAutoRecover=()=>true}){
+  refreshIndex,verifyDelivery,canAutoRecover=()=>true,canFinishPostprocess=()=>false}){
  const summary=[];
  let halt=null;
  const finish=(entry,status,extra={})=>{
@@ -87,7 +102,7 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
  };
  for(const entry of entries){
   if(halt){finish(entry,'not_started_due_to_batch_halt',{error:'Blocked by '+halt.productId});continue}
-  const state=classify(entry),blocking=barriers().filter(x=>x.productId!==entry.productId);
+  const state=classify(entry),currentBarriers=barriers(),blocking=currentBarriers.filter(x=>x.productId!==entry.productId);
   if(state==='skipped_existing_complete'){
    const checked=verifyDelivery(entry);
    if(checked.ok){finish(entry,state,{verification:checked.result});continue}
@@ -97,7 +112,7 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
   if(blocking.length){
    fail(entry,'blocked_by_prior_attempt',{error:'Resolve prior persisted attempt first: '+blocking[0].productId,blockers:blocking});continue;
   }
-  if(state==='ready_for_new_capture'&&barriers().some(x=>x.productId===entry.productId)){
+  if(state==='ready_for_new_capture'&&currentBarriers.some(x=>x.productId===entry.productId)){
    fail(entry,'needs_read_only_recovery',{error:'Prior attempt without authoritative receipt; no new capture'});continue;
   }
   let attempt;
@@ -108,7 +123,10 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
    }
    saveRow(entry,{status:'invoking_capture'});
    attempt=run('capture',entry);
-   if(!attempt.ok&&engine==='v3'&&canAutoRecover(attempt)&&canRecover(entry)){
+   if(!attempt.ok&&engine==='v2'&&isV2StitchProbeTimeout(attempt)&&canFinishPostprocess(entry)){
+     saveRow(entry,{status:'invoking_finalize',captureError:'FFprobe timeout; verified original-image delivery, stitch-only recovery'});
+     attempt=run('finish',entry);
+    }else if(!attempt.ok&&engine==='v3'&&canAutoRecover(attempt)&&canRecover(entry)){
     // The recovery command itself must prove every submitted slot by readback.
     // One bounded recovery path, not a repeat of capture/item_add.
     saveRow(entry,{status:'invoking_recovery',captureError:attempt.error});
@@ -123,7 +141,8 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
   if(!attempt?.ok){
    const status=attempt?.result?.status==='incomplete_before_eagle'?'needs_browser_safe_resume':'needs_read_only_recovery';
    // Only the explicitly proven local scan failure can continue.
-   if(!shouldHaltBatchAfterAttempt({status,result:attempt?.result,receipt:attempt?.receipt})){
+   if(attempt?.code===2&&attempt.uncertainProcess===false&&
+       !shouldHaltBatchAfterAttempt({status,result:attempt?.result,receipt:attempt?.receipt})){
     finish(entry,status,{error:attempt.error,zeroWriteLocalScan:true});continue;
    }
    fail(entry,status,{error:attempt?.error||'Capture or recovery did not complete'});continue;
@@ -137,13 +156,32 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
 }
 
 // A shared Eagle/browser failure can poison every later product in the same queue.
-// Only a positively identified, product-local scan failure before Eagle writes may continue.
+// Only a positively identified, product-local failure before any Eagle write
+// may continue. Old uncertain journals still block all new writes.
 export function shouldHaltBatchAfterAttempt({status,result,receipt}={}){
   if(status==='complete')return false;
-  const localScan=result?.status==='incomplete_before_eagle'&&
-    /^Chrome: Main\/detail images incomplete:/.test(String(result?.error||''))&&
+  const zeroWrite=result?.status==='incomplete_before_eagle'&&
     receipt?.phase==='incomplete_before_eagle'&&receipt?.eagle==='not_called'&&
     Array.isArray(receipt?.images)&&receipt.images.length===0&&
-    !(receipt?.eagleBatches?.length);
-  return !localScan;
+    !(receipt?.eagleBatches?.length)&&!(receipt?.eagleReturnedItemIds?.length)&&
+    !receipt.folderIds&&!receipt.productMap&&!receipt.archive&&!receipt.v3Job;
+  if(!zeroWrite)return true;
+  const error=String(result?.error||'');
+  if(/^Chrome: Main\/detail images incomplete:/.test(error))return false;
+  if(!/^Chrome: Source metadata preflight unavailable:/.test(error)||
+     !isLocalSourceMetadataFailure(receipt.sourcePreflight))return true;
+  const rows=receipt.sourcePreflight.rows,observed=receipt.scan?.browserReadiness;
+  if(observed?.status!=='browser_observed'||observed.expected!==rows.length||observed.unresolved!==0||
+     !Array.isArray(observed.rows)||observed.rows.length!==rows.length||
+     rows.filter(r=>r.category==='main').length!==receipt.selected?.main||
+     rows.filter(r=>r.category==='detail').length!==receipt.selected?.detail)return true;
+  const byName=new Map(observed.rows.map(r=>[r?.name,r]));
+  if(byName.size!==rows.length)return true;
+  return rows.some(r=>{
+    const p=byName.get(r.name);
+    return !p||p.category!==r.category||p.order!==r.order||p.url!==r.url||
+      !['loaded_exact','loaded_variant'].includes(p.state)||p.complete!==true||
+      !Number.isInteger(p.width)||p.width<1||!Number.isInteger(p.height)||p.height<1||
+      p.width===1&&p.height===1;
+  });
 }

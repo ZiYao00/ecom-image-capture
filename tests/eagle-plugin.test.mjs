@@ -58,3 +58,337 @@ test('Eagle plugin builds and validates from a clean source tree, without preexi
     rmSync(isolated,{recursive:true,force:true});
   }
 });
+test('dense read-only delivery preview is accepted by the unchanged V1 plugin parser',async()=>{
+ const {projectVerifiedDelivery}=await import('../scripts/capture-policy.mjs');
+ const pid='1234567890123',folderIds={main:'MAIN',detail:'DETAIL'};
+ const row=(category,order,noncontent=false)=>{
+   const url='https://img.alicdn.com/fixture/'+category+order+'.gif';
+   return {category,order,name:'Tmall-'+pid+'-'+category+'-'+String(order).padStart(3,'0'),url,
+    observation:{url,currentSrc:url,complete:true,width:noncontent?1:750,height:noncontent?1:450},
+    submission:noncontent?{state:'unsubmitted',intentRecorded:false}:{state:'verified',sourceUrl:url,
+     folderId:folderIds[category],physicalVerified:true,width:750,height:450,itemId:'ASSET_'+category+'_'+order,sha256:'a'.repeat(64)}};
+ };
+ const projected=projectVerifiedDelivery({productId:pid,folderIds,sources:[row('main',1),row('detail',1),row('detail',2,true),row('detail',3)]});
+ assert.equal(projected.status,'complete_view');
+ const html=readFileSync(join(root,'eagle-plugin','index.html'),'utf8');
+ const start=html.indexOf('function parseEagleFolderMap('),end=html.indexOf('function filterEagleDetailRows(',start);
+ assert.ok(start>=0&&end>start);
+ const parse=new Script(html.slice(start,end)+';parseEagleFolderMap').runInNewContext();
+ const block='[ECOM-PRODUCT-MAP-V1]\n'+JSON.stringify(projected.previewMaps.detail)+'\n[/ECOM-PRODUCT-MAP-V1]';
+ assert.equal(JSON.stringify(parse(block,pid)),JSON.stringify(projected.previewMaps.detail));
+ const wrong={...projected.previewMaps.detail,items:[[1,'ASSET_detail_1'],[3,'ASSET_detail_3']]};
+ assert.throws(()=>parse('[ECOM-PRODUCT-MAP-V1]\n'+JSON.stringify(wrong)+'\n[/ECOM-PRODUCT-MAP-V1]',pid));
+});
+
+
+// Exercise the actual self-contained script, not a second navigation implementation.
+function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true,dropPaths=false,modernPaths=false}={}){
+  const html=readFileSync(join(root,'html3.html'),'utf8'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  class Element{
+    constructor(){this.children=[];this.listeners=new Map();this.style={setProperty:()=>{}};this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.classList={add(){},remove(){}};}
+    addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,[]);this.listeners.get(type).push(fn);}
+    fire(type,event={}){return Promise.all((this.listeners.get(type)||[]).map(fn=>fn(event)));}
+    setAttribute(k,v){this.attrs[k]=v;}
+    appendChild(child){if(child.fragment)this.children.push(...child.children);else this.children.push(child);}
+    replaceChildren(...children){this.children=children;}
+    replaceWith(){}
+    click(){if(!this.disabled)return this.fire('click');}
+  }
+  const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
+  get('zoom-slider').value='100';get('images').hidden=true;get('browse-nav').hidden=true;
+  const document=new Element();document.getElementById=get;document.querySelectorAll=()=>[];
+  document.createElement=()=>new Element();document.createDocumentFragment=()=>Object.assign(new Element(),{fragment:true});
+  document.body=new Element();
+  const pids=['1234567890123','1234567890124','1234567890125','1234567890126'];
+  const roots=new Map(),add=(id,name,parent,children=[])=>{const x={id,name,parent,children};roots.set(id,x);return x;};
+  const products=pids.map((pid,i)=>add('PRODUCT'+i,pid,i===3?'OTHER':'CATEGORY'));
+  const details=products.map((p,i)=>add('DETAIL'+i,'详情页',p.id));
+  products.forEach((p,i)=>p.children=[details[i]]);
+  const cat=add('CATEGORY','示例类目','ROOT',products.slice(0,3));
+  const other=add('OTHER','其他类目','ROOT',[products[3]]);
+  add('ROOT','电商平台批量采集',null,[cat,other]);
+  const long=(i,width,part)=>({id:'LONG'+i+'_'+width+'_'+(part??0),name:'Tmall-'+pids[i]+'-detail-long-'+width+'w'+(part?'-part'+part:''),
+    ext:'jpg',width,height:1500,folders:[products[i].id],fileURL:'file:///fixture/'+i+'-'+width+'-'+(part??0)+'.jpg'});
+  const itemGroups=products.map((p,i)=>missing.includes(i)?[]:broken.includes(i)?[long(i,750,1),long(i,750,3)]:[long(i,750)]);
+  itemGroups[1]=[long(1,750),long(1,900,2),long(1,900,1)];
+  const sliceGroups=products.map((p,i)=>[{id:'SLICE'+i,name:'Tmall-'+pids[i]+'-detail-001',ext:'gif',folders:[details[i].id],fileURL:'file:///fixture/'+i+'.gif'}]);
+  if(dropPaths)for(const item of [...itemGroups.flat(),...sliceGroups.flat()]){
+    item.filePath='D:\\Fixture\\eagle.library\\images\\'+item.id+'.info\\'+item.name+'.'+item.ext;
+    item.fileURL='file:///'+item.filePath.replace(/\\/g,'/').split('/').map((x,i)=>i===0?x:encodeURIComponent(x)).join('/');
+    item.size=1000;
+  }
+  // V1 supports two logical positions referencing a shared original physical ID.
+  details[1].description='[ECOM-PRODUCT-MAP-V1]\n'+JSON.stringify({v:1,pid:pids[1],c:'detail',items:[[1,'SLICE1'],[2,'SLICE1']]})+'\n[/ECOM-PRODUCT-MAP-V1]';
+  const state={folders:selection==='slice'?[details[1]]:[products[1]],items:selection==='slice'?[]:[itemGroups[1][1]],failFolder:null,scrolls:0,queries:[],delay,libraryPath:dropPaths?'D:\\Fixture\\eagle.library':'fixture-library',itemReads:[],itemDelay:null,opens:[],shows:0,openDelay:null,folderDelay:null,openFault:false,showResult:true,showFault:false,confirmSelection:true};
+  const api={library:{get path(){return state.libraryPath}},folder:{getSelected:async()=>state.folders,getById:async id=>{if(state.folderDelay)await state.folderDelay(id);return roots.get(id)||null}},
+    app:{},
+    item:{getSelected:async()=>state.items,getById:async id=>{state.itemReads.push(id);if(state.itemDelay)await state.itemDelay(id);return [...itemGroups.flat(),...sliceGroups.flat()].find(x=>x.id===id)||null;},get:async options=>{
+      const id=options.folders?.[0];state.queries.push(id||'keyword');
+      if(state.failFolder===id)throw Error('simulated transport fault');
+      if(state.delay)await state.delay(id);
+      const p=products.findIndex(x=>x.id===id),d=details.findIndex(x=>x.id===id);
+      // Include an unrelated item to ensure even wide host responses stay scoped.
+      return p>=0?[...itemGroups[p],...(p===3?[]:[long(3,750)])]:d>=0?sliceGroups[d]:[];
+    },getAll(){throw Error('unscoped full-library query');}},
+    onPluginCreate(){},onPluginRun(fn){state.rerun=fn},onLibraryChanged(fn){state.libraryChanged=fn}};
+  if(locationAPI)api.folder.open=async id=>{state.opens.push(id);if(state.openDelay)await state.openDelay(id);if(state.openFault)throw Error('open fault');if(state.confirmSelection)state.folders=[roots.get(id)];};
+  if(showAPI)api.app.show=async()=>{state.shows++;if(state.showFault)throw Error('show fault');return state.showResult};
+  const window=new Element();Object.assign(window,{eagle:api,innerWidth:1160,scrollTo(){state.scrolls++}});
+  class FixtureURL extends URL{static createObjectURL(file){return 'blob:fixture/'+file.name;}static revokeObjectURL(){}}
+  const globals={document,window,URL:FixtureURL,Intl,console,setTimeout:(fn)=>setImmediate(fn)};
+  if(modernPaths)globals.require=id=>{assert.equal(id,'electron');return {webUtils:{getPathForFile:file=>file.modernPath||''}};};
+  new Script(script,{filename:'html3-inline.js'}).runInNewContext(globals);
+  const tick=()=>new Promise(r=>setImmediate(r));
+  async function waitFor(predicate,label){for(let i=0;i<100;i++){if(predicate())return;await tick();}throw Error('Timed out: '+label);}
+  const title=()=>get('page-title').textContent,position=()=>get('browse-position').textContent,imgs=()=>get('images').children.map(f=>f.children[0]);
+  const key=async(key,extra={})=>{
+    let prevented=false;await document.fire('keydown',{key,target:{closest:()=>null},preventDefault(){prevented=true},...extra});return prevented;
+  };
+  const drop=(files,items=[])=>document.fire('drop',{dataTransfer:{types:['Files'],files,items},preventDefault(){}});
+  const fileFor=item=>({name:item.name+'.'+item.ext,size:item.size,path:item.filePath});
+  return {state,roots,products,details,pids,itemGroups,sliceGroups,get,api,document,title,position,imgs,key,waitFor,drop,fileFor,
+    ready:()=>waitFor(()=>!get('browse-nav').hidden&&!get('browse-next').disabled,'initial browse queue')};
+}
+test('long preview uses same-category snapshot order, groups parts, preserves zoom and leaves scroll/slider keys alone',async()=>{
+  const h=navigationHarness();await h.ready();
+  assert.match(h.title(),new RegExp(h.pids[1]+' .*长图预览'));assert.equal(h.position(),'2 / 3');
+  assert.equal(h.imgs().length,2);
+  assert.deepEqual(h.imgs().map(x=>x.src),['file:///fixture/1-900-1.jpg','file:///fixture/1-900-2.jpg']);
+  assert.deepEqual(h.state.queries,['PRODUCT1']);
+  h.get('zoom-slider').value='145';await h.get('zoom-slider').fire('input');
+  assert.equal(h.get('zoom-value').textContent,'145%');
+  assert.equal(await h.key('ArrowDown'),false);
+  assert.equal(await h.key('ArrowLeft',{target:{closest:()=>({})}}),false);
+  assert.equal(await h.key('ArrowRight',{ctrlKey:true}),false);
+  assert.equal(h.position(),'2 / 3');
+  assert.equal(await h.key('ArrowLeft'),true);await h.waitFor(()=>h.position()==='1 / 3','keyboard navigation settled');assert.equal(h.position(),'1 / 3');
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.imgs().length,1);assert.match(h.imgs()[0].src,/0-750/);
+  await h.get('browse-next').click();assert.equal(h.position(),'2 / 3');assert.equal(h.imgs().length,2);
+  await h.get('browse-next').click();assert.equal(h.position(),'3 / 3');assert.equal(h.get('browse-next').disabled,true);
+  assert.equal(h.get('zoom-value').textContent,'145%');assert.ok(h.state.scrolls>=4);
+  assert.equal(await h.key('ArrowRight',{repeat:true}),true);assert.equal(h.position(),'3 / 3');
+  assert.deepEqual(h.state.queries,['PRODUCT1','PRODUCT0','PRODUCT1','PRODUCT2']);
+});
+test('missing or ambiguous long family does not replace current content or cross the category',async()=>{
+  const h=navigationHarness({broken:[0],missing:[2]});await h.ready();const old=h.title();
+  await h.get('browse-prev').click();assert.equal(h.title(),old);assert.equal(h.position(),'2 / 3');assert.equal(h.get('browse-prev').disabled,true);
+  assert.match(h.get('load-status').textContent,/跳过.*分段不连续/);
+  await h.get('browse-next').click();assert.equal(h.title(),old);assert.equal(h.get('browse-next').disabled,true);
+  assert.match(h.get('load-status').textContent,/跳过.*没有可用/);
+  assert.ok(!h.state.queries.includes('PRODUCT3'));
+});
+test('transport failure keeps old page and permits retry; library switch invalidates the queue',async()=>{
+  const h=navigationHarness();await h.ready();const old=h.title();h.state.failFolder='PRODUCT0';
+  await h.get('browse-prev').click();assert.equal(h.title(),old);assert.equal(h.position(),'2 / 3');assert.equal(h.get('browse-prev').disabled,false);
+  assert.match(h.get('load-status').textContent,/保留当前画面.*transport fault/);
+  h.state.failFolder=null;await h.get('browse-prev').click();assert.equal(h.position(),'1 / 3');
+  h.state.libraryPath='different';await h.get('browse-next').click();assert.equal(h.get('browse-nav').hidden,true);assert.match(h.get('load-status').textContent,/素材库已切换/);
+});
+test('slice mode keeps V1 repeated positions, changes products and clears navigation on local folder load',async()=>{
+  const h=navigationHarness({selection:'slice'});await h.ready();assert.equal(h.imgs().length,2);
+  assert.equal(h.imgs()[0].src,h.imgs()[1].src);assert.match(h.get('load-status').textContent,/按商品映射排序/);
+  await h.get('browse-next').click();assert.equal(h.position(),'3 / 3');assert.equal(h.imgs().length,1);
+  assert.match(h.imgs()[0].src,/2\.gif$/);
+  const input=h.get('folder-input');input.files=[{name:'02.gif',webkitRelativePath:'demo/02.gif'},{name:'01.jpg',webkitRelativePath:'demo/01.jpg'},{name:'nested.png',webkitRelativePath:'demo/child/nested.png'}];
+  await input.fire('change');assert.equal(h.get('browse-nav').hidden,true);assert.deepEqual(h.imgs().map(x=>x.src),['blob:fixture/01.jpg','blob:fixture/02.gif']);
+  assert.equal(await h.key('ArrowLeft'),false);
+});
+test('slow previous navigation cannot overwrite a newer Eagle reload or queue',async()=>{
+  const h=navigationHarness();await h.ready();let release;h.state.delay=id=>id==='PRODUCT0'?new Promise(r=>{release=r}):Promise.resolve();
+  const pending=h.get('browse-prev').click();await h.waitFor(()=>!!release,'slow previous read');
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.get('browse-next').disabled,true);
+  await h.key('ArrowRight'); // ignored while one navigation is in flight
+  h.state.folders=[h.products[2]];h.state.items=[h.itemGroups[2][0]];
+  await h.get('eagle-load').click();await h.waitFor(()=>h.position()==='3 / 3'&&!h.get('browse-nav').hidden,'new queue');
+  release();await pending;assert.match(h.title(),new RegExp(h.pids[2]));assert.equal(h.position(),'3 / 3');
+});
+test('selected long image can anchor navigation from its industry folder, not a different category',async()=>{
+  const h=navigationHarness();await h.ready();
+  h.state.folders=[h.roots.get('CATEGORY')];h.state.items=[h.itemGroups[0][0]];
+  await h.get('eagle-load').click();assert.equal(h.position(),'1 / 3');assert.match(h.title(),new RegExp(h.pids[0]));
+  h.state.items=[h.itemGroups[3][0]];await h.get('eagle-load').click();
+  assert.equal(h.get('browse-nav').hidden,true);assert.match(h.title(),new RegExp(h.pids[0]));assert.match(h.get('load-status').textContent,/不属于当前商品或类目/);
+});
+
+
+test('locate follows the last rendered product, not the starting selection, and preserves preview on return',async()=>{
+  const h=navigationHarness();await h.ready();const locate=h.get('eagle-locate');
+  assert.equal(h.get('locate-panel').hidden,false);assert.equal(locate.disabled,false);
+  await h.get('browse-next').click();assert.equal(h.position(),'3 / 3');
+  const old=h.title(),urls=h.imgs().map(x=>x.src),queries=h.state.queries.length;
+  h.get('zoom-slider').value='145';await h.get('zoom-slider').fire('input');
+  await locate.click();
+  assert.deepEqual(h.state.opens,['PRODUCT2']);assert.equal(h.state.shows,1);
+  assert.match(h.get('load-status').textContent,/已定位商品 1234567890125.*显示子文件夹内容/);
+  assert.equal(h.title(),old);assert.deepEqual(h.imgs().map(x=>x.src),urls);
+  assert.equal(h.position(),'3 / 3');assert.equal(h.get('zoom-value').textContent,'145%');
+  assert.equal(h.state.queries.length,queries);
+  // Reopening plugin once after locating the exact root keeps long mode/queue.
+  await h.state.rerun();assert.equal(h.title(),old);assert.equal(h.state.queries.length,queries);
+  await h.get('browse-prev').click();await locate.click();
+  assert.deepEqual(h.state.opens,['PRODUCT2','PRODUCT1']);assert.equal(h.imgs().length,2);
+});
+test('slice mode locates root rather than the detail child; local preview clears the target',async()=>{
+  const h=navigationHarness({selection:'slice'});await h.ready();
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT1']);
+  assert.equal(h.imgs().length,2);assert.match(h.title(),/详情预览/);
+  const input=h.get('folder-input');input.files=[{name:'01.jpg',webkitRelativePath:'local/01.jpg'}];
+  await input.fire('change');assert.equal(h.get('locate-panel').hidden,true);assert.equal(h.get('eagle-locate').disabled,true);
+  await h.get('eagle-locate').click();assert.equal(h.state.opens.length,1);
+});
+test('locate works without a category queue and checks exact root/child ownership',async()=>{
+  const h=navigationHarness({selection:'slice'});await h.ready();
+  h.roots.get('ROOT').name='legacy root';await h.get('eagle-load').click();
+  assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('eagle-locate').disabled,false);
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT1']);
+  h.details[1].parent='PRODUCT0';await h.get('eagle-locate').click();
+  assert.deepEqual(h.state.opens,['PRODUCT1']);assert.match(h.get('load-status').textContent,/详情页目录归属已变更/);
+  h.details[1].parent='PRODUCT1';h.products[1].parent='OTHER';
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT1']);assert.match(h.get('load-status').textContent,/商品目录已移动/);
+});
+test('directory absence, missing API, foreground failure and unconfirmed selection never produce false success',async()=>{
+  const h=navigationHarness();await h.ready();const old=h.title();
+  h.roots.delete('PRODUCT1');await h.get('eagle-locate').click();assert.equal(h.state.opens.length,0);assert.match(h.get('load-status').textContent,/已移动、改名或删除/);
+  h.roots.set('PRODUCT1',h.products[1]);h.state.openFault=true;
+  await h.get('eagle-locate').click();assert.equal(h.state.opens.length,1);assert.equal(h.state.shows,0);assert.match(h.get('load-status').textContent,/定位未完成.*open fault/);
+  h.state.openFault=false;h.state.folders=[h.products[0]];h.state.confirmSelection=false;
+  await h.get('eagle-locate').click();assert.equal(h.state.opens.length,2);assert.match(h.get('load-status').textContent,/已发送目录定位，但未确认/);
+  h.state.confirmSelection=true;h.state.showFault=true;
+  await h.get('eagle-locate').click();assert.equal(h.state.opens.length,3);assert.match(h.get('load-status').textContent,/已定位商品.*主窗口唤起失败/);
+  h.state.showFault=false;h.state.showResult=false;await h.get('eagle-locate').click();
+  assert.match(h.get('load-status').textContent,/已定位商品.*请切换至 Eagle 主窗口/);assert.equal(h.title(),old);
+  const no=navigationHarness({locationAPI:false});await no.ready();assert.equal(no.get('eagle-locate').disabled,true);await no.get('eagle-locate').click();assert.equal(no.state.opens.length,0);
+  const partial=navigationHarness({showAPI:false});await partial.ready();await partial.get('eagle-locate').click();
+  assert.deepEqual(partial.state.opens,['PRODUCT1']);assert.equal(partial.state.shows,0);assert.match(partial.get('load-status').textContent,/请切换至 Eagle 主窗口/);
+});
+test('pending navigation disables locator and failed navigation preserves the previous valid target',async()=>{
+  const h=navigationHarness();await h.ready();let release;h.state.delay=id=>id==='PRODUCT0'?new Promise(r=>{release=r}):Promise.resolve();
+  const nav=h.get('browse-prev').click();await h.waitFor(()=>!!release,'navigation started');
+  assert.equal(h.get('eagle-locate').disabled,true);await h.get('eagle-locate').click();assert.equal(h.state.opens.length,0);
+  release();await nav;assert.equal(h.get('eagle-locate').disabled,false);
+  h.state.failFolder='PRODUCT1';await h.get('browse-next').click();await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT0']);
+});
+test('location locks out overlapping navigation/reload and repeated clicks while keeping old preview',async()=>{
+  const h=navigationHarness();await h.ready();let release;h.state.openDelay=()=>new Promise(r=>{release=r});
+  const pending=h.get('eagle-locate').click();await h.waitFor(()=>!!release,'location started');
+  for(const id of ['browse-prev','browse-next','eagle-locate','eagle-load'])assert.equal(h.get(id).disabled,true);
+  await h.key('ArrowRight');await h.get('eagle-locate').click();await h.state.rerun();
+  assert.deepEqual(h.state.opens,['PRODUCT1']);assert.equal(h.state.queries.length,1);assert.equal(h.position(),'2 / 3');
+  release();await pending;assert.equal(h.get('eagle-locate').disabled,false);assert.equal(h.get('browse-next').disabled,false);
+  await h.get('browse-next').click();assert.equal(h.position(),'3 / 3');
+});
+test('library switch aborts stale location before open and invalidates preview identity immediately',async()=>{
+  const h=navigationHarness();await h.ready();let release;h.state.folderDelay=id=>id==='PRODUCT1'?new Promise(r=>{release=r}):Promise.resolve();
+  const pending=h.get('eagle-locate').click();await h.waitFor(()=>!!release,'folder revalidation');
+  h.state.libraryPath='other-library';h.state.libraryChanged();
+  assert.equal(h.get('locate-panel').hidden,true);assert.equal(h.get('browse-nav').hidden,true);
+  release();await pending;assert.equal(h.state.opens.length,0);assert.equal(h.state.shows,0);
+  assert.match(h.get('load-status').textContent,/素材库已切换/);
+});
+test('failed reload cannot locate an earlier retained preview and new selection overrides return preservation',async()=>{
+  const h=navigationHarness();await h.ready();await h.get('eagle-locate').click();
+  h.state.folders=[h.products[2]];h.state.items=[h.itemGroups[2][0]];
+  await h.state.rerun();assert.equal(h.position(),'3 / 3');await h.get('eagle-locate').click();
+  assert.deepEqual(h.state.opens,['PRODUCT1','PRODUCT2']);
+  h.state.failFolder='PRODUCT2';await h.get('eagle-load').click();
+  assert.equal(h.get('locate-panel').hidden,true);await h.get('eagle-locate').click();assert.equal(h.state.opens.length,2);
+});
+
+
+test('dropping a different Eagle long image restores navigation and locator without using stale host selection',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  h.get('zoom-slider').value='145';await h.get('zoom-slider').fire('input');
+  const item=h.itemGroups[0][0];
+  await h.drop([h.fileFor(item)]);
+  assert.equal(h.position(),'1 / 3');assert.match(h.title(),new RegExp(h.pids[0]+' .*长图预览'));
+  assert.equal(h.imgs()[0].src,item.fileURL);assert.equal(h.get('locate-panel').hidden,false);
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.get('browse-next').disabled,false);
+  assert.equal(h.get('zoom-value').textContent,'145%');assert.deepEqual(h.state.itemReads,[item.id]);
+  assert.deepEqual(h.state.queries,['PRODUCT1','PRODUCT0']);
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT0']);
+  await h.key('ArrowRight');await h.waitFor(()=>h.position()==='2 / 3','drop keyboard next');
+  assert.match(h.title(),new RegExp(h.pids[1]));
+});
+test('dropping one part loads the complete selected width family; dropping another category rebuilds scope',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  await h.drop([h.fileFor(h.itemGroups[1][1])]);
+  assert.equal(h.position(),'2 / 3');assert.deepEqual(h.imgs().map(x=>x.src),[h.itemGroups[1][2].fileURL,h.itemGroups[1][1].fileURL]);
+  await h.drop([h.fileFor(h.itemGroups[3][0])]);
+  assert.equal(h.position(),'1 / 1');assert.match(h.get('browse-scope').textContent,/其他类目/);
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.get('browse-next').disabled,true);
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT3']);
+});
+test('modern Electron path API works without File.path; path provider disagreement fails closed',async()=>{
+  const h=navigationHarness({dropPaths:true,modernPaths:true});await h.ready();
+  const item=h.itemGroups[2][0],file=h.fileFor(item);
+  await h.drop([{name:file.name,size:file.size,modernPath:file.path}]);
+  assert.equal(h.position(),'3 / 3');assert.equal(h.get('locate-panel').hidden,false);
+  const calls=h.state.itemReads.length;
+  await h.drop([{...file,modernPath:'C:\\external\\'+file.name}]);
+  assert.equal(h.state.itemReads.length,calls);assert.equal(h.get('browse-nav').hidden,true);
+  assert.equal(h.get('locate-panel').hidden,true);assert.match(h.get('load-status').textContent,/离线预览/);
+});
+test('external same-name, temp copy, thumbnail, other library and absent path never bind an Eagle product',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const f=h.fileFor(h.itemGroups[0][0]);
+  for(const path of ['C:\\Users\\Demo\\'+f.name,'C:\\Temp\\'+f.name,f.path.replace(f.name,'thumbnail.jpg'),f.path.replace('eagle.library','different.library'),undefined]){
+    await h.drop([{...f,path}]);assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);
+    assert.match(h.imgs()[0].src,/^blob:/);
+  }
+  assert.equal(h.state.itemReads.length,0);assert.deepEqual(h.state.queries,['PRODUCT1']);
+});
+test('stale or wrong original path, deleted item and size mismatch are rejected after bounded direct lookup',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const item=h.itemGroups[0][0],file=h.fileFor(item),original=item.filePath;
+  item.filePath=original.replace('D:\\Fixture','C:\\elsewhere');
+  await h.drop([file]);assert.match(h.get('load-status').textContent,/身份校验未通过/);
+  item.filePath=original;item.isDeleted=true;await h.drop([file]);assert.equal(h.get('browse-nav').hidden,true);
+  item.isDeleted=false;await h.drop([{...file,size:999}]);assert.equal(h.get('locate-panel').hidden,true);
+  assert.deepEqual(h.state.queries,['PRODUCT1']);assert.equal(h.state.itemReads.length,3);
+});
+test('multi-file drops are all-or-nothing, matching one width family only',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  await h.drop([h.fileFor(h.itemGroups[1][1]),h.fileFor(h.itemGroups[1][2])]);
+  assert.equal(h.imgs().length,2);assert.equal(h.position(),'2 / 3');
+  for(const files of [[h.fileFor(h.itemGroups[0][0]),h.fileFor(h.itemGroups[2][0])],
+    [h.fileFor(h.itemGroups[1][0]),h.fileFor(h.itemGroups[1][1])],
+    [h.fileFor(h.itemGroups[0][0]),{name:'outside.jpg',path:'C:\\outside.jpg'}],
+    [h.fileFor(h.itemGroups[0][0]),h.fileFor(h.itemGroups[0][0])]]){
+    await h.drop(files);assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);
+    assert.equal(h.imgs().length,2);
+  }
+});
+test('dropped detail uses V1 mapping, including shared old name; ambiguous membership falls back',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const item=h.sliceGroups[1][0];
+  item.name='Tmall-'+h.pids[0]+'-detail-007';
+  item.filePath=item.filePath.replace(/[^\\]+$/,item.name+'.'+item.ext);
+  item.fileURL='file:///'+item.filePath.replace(/\\/g,'/');
+  const f=h.fileFor(item);await h.drop([f]);
+  assert.equal(h.position(),'2 / 3');assert.equal(h.imgs().length,2);assert.equal(h.imgs()[0].src,h.imgs()[1].src);
+  assert.match(h.title(),/详情预览/);
+  item.folders.push(h.details[0].id);
+  await h.drop([f]);assert.match(h.get('load-status').textContent,/归属不存在或不唯一/);
+  assert.equal(h.get('browse-nav').hidden,true);
+});
+test('drop rechecks target membership and rendered family, rejecting missing or changed query result',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  const item=h.itemGroups[0][0],f=h.fileFor(item);
+  const get=h.api.item.get;h.api.item.get=async opts=>opts.folders?.[0]==='PRODUCT0'?[]:get(opts);
+  await h.drop([f]);assert.equal(h.get('browse-nav').hidden,true);assert.match(h.get('load-status').textContent,/离线预览/);
+});
+test('newer drop and library switch prevent stale asynchronous drop from restoring old controls',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();let release;
+  h.state.itemDelay=id=>id===h.itemGroups[0][0].id?new Promise(r=>{release=r}):Promise.resolve();
+  const pending=h.drop([h.fileFor(h.itemGroups[0][0])]);await h.waitFor(()=>!!release,'first drop read started');
+  assert.equal(h.get('locate-panel').hidden,true);
+  await h.drop([h.fileFor(h.itemGroups[2][0])]);assert.equal(h.position(),'3 / 3');
+  release();await pending;assert.equal(h.position(),'3 / 3');assert.match(h.title(),new RegExp(h.pids[2]));
+  release=null;const stale=h.drop([h.fileFor(h.itemGroups[0][0])]);await h.waitFor(()=>!!release,'second read started');
+  h.state.libraryPath='D:\\Other.library';h.state.libraryChanged();release();await stale;
+  assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);assert.match(h.get('load-status').textContent,/素材库已切换/);
+});
+test('directory drop still reads only direct children, with no Eagle lookup',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  let once=false;const f={name:'direct.jpg'},dir={isDirectory:true,name:'local',createReader(){return {readEntries(ok){if(once)ok([]);else{once=true;ok([{isFile:true,file(cb){cb(f)}},{isDirectory:true}])}}}}};
+  await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir}]);
+  assert.equal(h.imgs().length,1);assert.match(h.imgs()[0].src,/direct.jpg$/);
+  assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.state.itemReads.length,0);
+});

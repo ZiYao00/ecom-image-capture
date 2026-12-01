@@ -22,16 +22,19 @@ export async function visibleEagleItemCount({baseUrl=defaultWebApi,fetchFn=fetch
   return data.data.total;
 }
 
-export async function listWebApiItems({baseUrl=defaultWebApi,fetchFn=fetch,pageSize=200,maxItems=200000}={}) {
+export async function listWebApiItems({baseUrl=defaultWebApi,fetchFn=fetch,pageSize=200,maxItems=200000,folderId=null}={}) {
   if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid Eagle page size');
+  if(folderId!==null&&(typeof folderId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(folderId)))throw Error('Invalid Eagle folder ID');
   const result=[],ids=new Set();
   let total=null;
   for(let offset=0;offset<maxItems;offset+=pageSize) {
     const uri=new URL('/api/v2/item/get',baseUrl);
     uri.searchParams.set('offset',String(offset));uri.searchParams.set('limit',String(pageSize));
-    const parsed=await requestEagle({endpoint:uri,operation:'item_get',timeoutMs:30000,fetchFn}),body=parsed?.data;
+    // Folder enumeration is an independent visible-list query, NOT a direct ID lookup.
+    const options=folderId===null?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folders:[folderId],limit:pageSize,offset})};
+    const parsed=await requestEagle({endpoint:uri,operation:'item_get',timeoutMs:30000,fetchFn,...(options?{options}:{})}),body=parsed?.data;
     const rows=body?.data;
-    if(parsed.status!=='success'||!Array.isArray(rows)||!Number.isInteger(body.total))
+    if(parsed.status!=='success'||!Array.isArray(rows)||!Number.isInteger(body.total)||body.total<0||rows.length>pageSize)
       throw Error('Eagle Web API malformed item page');
     if(total===null)total=body.total;
     else if(body.total!==total)throw Error('Eagle library changed during enumeration; retry only read-only enumeration');
@@ -44,6 +47,15 @@ export async function listWebApiItems({baseUrl=defaultWebApi,fetchFn=fetch,pageS
   }
   if(result.length!==total)throw Error('Incomplete Eagle enumeration: received '+result.length+' of '+total);
   return {total,items:result};
+}
+
+// Never use /item/get?id=... to establish visible membership: Eagle may
+// return a temporary or residual ID there even when its folder list excludes it.
+export async function findVisibleEagleItem(id,{folderId=null,listItems=listWebApiItems}={}){
+  const result=await listItems({folderId});
+  const rows=result.items.filter(x=>x.id===id&&imageItem(x)&&(!folderId||x.folders?.includes(folderId)));
+  if(rows.length>1)throw Error('Duplicate visible Eagle item: '+id);
+  return rows[0]||null;
 }
 
 export function physicalImagePath(libraryPath,item) {
@@ -144,6 +156,10 @@ export async function openFingerprintDatabase(file,{libraryPath}={}) {
       const generation=db.prepare('SELECT value FROM meta WHERE key=?').get('activeGeneration')?.value;
       return generation?db.prepare('SELECT item_id AS id,sha256,size,ext,name,width,height,mtime,folders,signature FROM images WHERE generation=? ORDER BY item_id').all(generation).map(x=>({...x,folders:JSON.parse(x.folders)})):[];
     },
+    hasItemId:(id)=>{
+      const generation=db.prepare('SELECT value FROM meta WHERE key=?').get('activeGeneration')?.value;
+      return !!generation&&!!db.prepare('SELECT 1 FROM images WHERE item_id=? AND generation=?').get(id,generation);
+    },
     lookup:(sha256)=>{
       const generation=db.prepare('SELECT value FROM meta WHERE key=?').get('activeGeneration')?.value;
       if(!generation||!/^[a-f0-9]{64}$/.test(sha256))return [];
@@ -177,6 +193,17 @@ export async function openFingerprintDatabase(file,{libraryPath}={}) {
       return generation;
     }
   };
+}
+
+// Commit the verified rows and their count together, or neither. Eagle writes
+// are never retried if this local cache transaction fails.
+export function commitVerifiedIndexRows(index,rows,total){
+  index.db.exec('BEGIN IMMEDIATE');
+  try{
+    for(const row of rows)index.upsertVerified(row);
+    index.setLibraryItemTotal(total);
+    index.db.exec('COMMIT');
+  }catch(e){index.db.exec('ROLLBACK');throw e;}
 }
 
 // Detect equal-count replacement and physical changes before a new write phase.
@@ -231,7 +258,7 @@ export async function refreshFingerprintIndex(index,libraryPath,{listItems=listW
   throw failure;
 }
 
-export async function syncV3StitchPartsToIndex({indexPath,libraryPath,parts,getById,getLiveCount}={}){
+export async function syncV3StitchPartsToIndex({indexPath,libraryPath,parts,getById,getLiveCount,listItems=listWebApiItems}={}){
   if(!Array.isArray(parts)||!parts.length)return {status:'nothing_to_sync',count:0};
   if(typeof getById!=='function'||typeof getLiveCount!=='function')
     throw Error('V3 index synchronization needs current Eagle readers');
@@ -239,25 +266,33 @@ export async function syncV3StitchPartsToIndex({indexPath,libraryPath,parts,getB
   try{
     const prior=Number(db.info().libraryItemTotal);
     if(!Number.isInteger(prior)||prior<0)throw Error('Unknown pre-stitch library count');
+    // Long-image parts have already passed folder readback in the stitch
+    // pipeline. Independently reconcile the global visible list before
+    // inserting them into the index, including the recorded target folder.
+    const first=await listItems(),byId=new Map(first.items.map(x=>[x.id,x]));
+    if(byId.size!==first.items.length||first.total!==first.items.length)throw Error('Incomplete stitch inventory');
     const rows=[];
     for(const part of parts){
-      if(!part?.id||!/^[a-f0-9]{64}$/.test(part.sha256||''))
+      if(!part?.id||!part.folderId||!/^[a-f0-9]{64}$/.test(part.sha256||''))
         throw Error('Stitch source proof invalid');
-      const item=await getById(part.id);
-      const record=item&&await inspectIndexedItem(libraryPath,item);
-      if(!record||record.sha256!==part.sha256||record.width!==part.width||
-         record.height!==part.height)
+      const direct=await getById(part.id),item=byId.get(part.id);
+      if(!direct||direct.id!==part.id||direct.isDeleted===true||!item||item.isDeleted===true||
+         direct.name!==item.name||direct.width!==item.width||direct.height!==item.height||
+         !direct.folders?.includes(part.folderId)||!item.folders?.includes(part.folderId))
+        throw Error('Stitch item is not a verified visible folder member: '+part.id);
+      const record=await inspectIndexedItem(libraryPath,item);
+      if(!record||record.sha256!==part.sha256||record.width!==part.width||record.height!==part.height)
         throw Error('Stitch item physical proof is not verifiable: '+part.id);
       rows.push(record);
     }
     const unique=new Set(rows.map(x=>x.id));
     if(unique.size!==rows.length)throw Error('Duplicate stitch IDs');
-    const added=rows.filter(row=>!db.lookup(row.sha256).some(x=>x.id===row.id));
-    const actual=await getLiveCount();
-    if(actual!==prior+added.length)
-      throw Error('Eagle library count changed outside the verified stitch items');
-    for(const row of rows)db.upsertVerified(row);
-    db.setLibraryItemTotal(actual);
+    const added=rows.filter(row=>!db.hasItemId(row.id));
+    const actual=await getLiveCount(),last=await listItems();
+    const signature=x=>JSON.stringify(x.items.map(i=>[i.id,i.name,i.ext,i.width,i.height,i.isDeleted===true,(i.folders||[]).slice().sort()]).sort((a,b)=>a[0].localeCompare(b[0])));
+    if(actual!==prior+added.length||actual!==first.total||last.total!==actual||last.items.length!==actual||signature(first)!==signature(last))
+      throw Error('Eagle library count or membership changed outside the verified stitch items');
+    commitVerifiedIndexRows(db,rows,actual);
     return {status:'synced',count:rows.length,added:added.length,libraryTotal:actual};
   }finally{db.close()}
 }

@@ -26,7 +26,9 @@ export async function ensureCopyDelivery(snapshot,outputDir,{apply=false}={}){
   if(!['main','detail'].includes(item.category)||!Number.isInteger(item.order)||item.order<1||
     !safeExt.has(ext)||!/^[a-f0-9]{64}$/.test(item.sha256||'')||!item.filePath)throw Error('Invalid proven copy slot');
   const dir=join(dest,item.category);safeDir(dir);
-  const name=String(item.order).padStart(2,'0')+'.'+ext,key=item.category+'/'+name;
+  const order=item.displayOrder??item.order;
+   if(!Number.isInteger(order)||order<1)throw Error('Invalid effective copy display order');
+   const name=String(order).padStart(2,'0')+'.'+ext,key=item.category+'/'+name;
   if(expected.has(key))throw Error('Duplicate delivery slot '+key);
   expected.set(key,item);
   const file=join(dir,name),present=existsSync(file);

@@ -2,6 +2,8 @@
 import {readFileSync,writeFileSync,existsSync,mkdirSync,renameSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {validateHistoricalExclusion,assertPersistedMapExclusions} from './historical-source-evidence.mjs';
+import {sameLibraryBinding} from './library-relocation.mjs';
 const start='[ECOM-PRODUCT-MAP-V1]',end='[/ECOM-PRODUCT-MAP-V1]';
 const pid=x=>/^\d{8,16}$/.test(String(x));
 const eid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{8,64}$/.test(x);
@@ -14,11 +16,15 @@ export function validateMap(map,images=null){
   if(!s||!['main','detail'].includes(s.category)||!Number.isInteger(s.order)||s.order<1||
      !s.name?.startsWith('Tmall-'+map.productId+'-'+s.category+'-')||
      typeof s.sourceUrl!=='string'||!s.sourceUrl.startsWith('https://')||
-     !['imported','reused','pending'].includes(s.resolution)||
+     !['imported','reused','pending','excluded_noncontent'].includes(s.resolution)||
      (s.itemId!==null&&!eid(s.itemId))||
-     (s.resolution==='pending')!==(s.itemId===null)||
+     (['pending','excluded_noncontent'].includes(s.resolution))!==(s.itemId===null)||
      (s.itemId&&!/^[a-f0-9]{64}$/.test(s.sha256||'')))
     throw Error('Invalid map slot '+s?.name);
+  if(s.resolution==='excluded_noncontent'){
+    validateHistoricalExclusion(s,s.exclusion);
+    if(s.sha256!==null)throw Error('Non-content exclusion cannot have a physical digest');
+  }else if(s.exclusion)throw Error('Unexpected historical exclusion on content position');
   const key=s.category+':'+s.order;if(unique.has(key))throw Error('Duplicate image position '+key);
   unique.add(key);counts[s.category]++;
  }
@@ -28,41 +34,53 @@ export function validateMap(map,images=null){
   if(images.length!==map.slots.length)throw Error('Map/receipt count disagreement');
   for(const x of images){
    const s=map.slots.find(s=>s.category===x.category&&s.order===x.order);
-   if(!s||s.name!==x.name||s.sourceUrl!==x.url)throw Error('Map/receipt source conflict '+x.name);
+   if(!s||s.name!==x.name||s.sourceUrl!==x.url||
+       (s.resolution==='excluded_noncontent'&&(x.verified===true||x.itemId||x.sha256||x.acknowledged)))
+      throw Error('Map/receipt source conflict '+x.name);
   }
  }
- if(map.status!==(map.slots.every(x=>x.itemId)?'complete':'partial'))
+ if(map.status!==(map.slots.every(x=>x.itemId||x.resolution==='excluded_noncontent')?'complete':'partial'))
   throw Error('Map status/slots disagree');
  return map;
 }
-export function makeMap(productId,images,{libraryPath=null,folders=null}={}){
- const slots=images.map(x=>({
+export function makeMap(productId,images,{libraryPath=null,folders=null,exclusions=[]}={}){
+ const excluded=new Map(exclusions.map(p=>[p.category+':'+p.order,p]));
+ if(excluded.size!==exclusions.length||exclusions.some(p=>!images.some(x=>x.category===p.category&&x.order===p.order)))throw Error('Historical exclusion position not present');
+ const slots=images.map(x=>{
+  const p=excluded.get(x.category+':'+x.order);
+  if(p){
+    validateHistoricalExclusion(x,p);
+    if(x.itemId||x.sha256||x.verified===true||x.acknowledged)throw Error('Cannot exclude verified content');
+    return {category:x.category,order:x.order,name:x.name,sourceUrl:x.url,itemId:null,resolution:'excluded_noncontent',sha256:null,exclusion:p};
+  }
+  return {
   category:x.category,order:x.order,name:x.name,sourceUrl:x.url,
   itemId:x.verified&&x.itemId?x.itemId:null,
   resolution:x.verified&&x.itemId?(x.resolution==='reused'?'reused':'imported'):'pending',
   sha256:x.verified&&x.itemId?x.sha256:null
- }));
+ };});
  return validateMap({schemaVersion:1,platform:'tmall',productId:String(productId),
-  libraryPath,folders,status:slots.every(x=>x.itemId)?'complete':'partial',
+  libraryPath,folders,status:slots.every(x=>x.itemId||x.resolution==='excluded_noncontent')?'complete':'partial',
   updatedAt:new Date().toISOString(),slots});
 }
 export function loadMap(root,id,images=null){
  const p=mapPath(root,id);if(!existsSync(p))return null;
  const map=JSON.parse(readFileSync(p,'utf8'));
  if(String(map.productId)!==String(id))throw Error('Map product mismatch');
- return validateMap(map,images);
+ validateMap(map,images);assertPersistedMapExclusions(root,map);return map;
 }
 export function saveMap(root,map){
- validateMap(map);
+ validateMap(map);assertPersistedMapExclusions(root,map);
  const p=mapPath(root,map.productId),dir=join(root,'data','product-maps');
  if(existsSync(p)){
   const old=loadMap(root,map.productId);
-  if(old.libraryPath&&map.libraryPath&&old.libraryPath!==map.libraryPath)
+  if(old.libraryPath&&map.libraryPath&&!sameLibraryBinding(root,old.libraryPath,map.libraryPath))
    throw Error('Eagle library mismatch across mappings');
   for(const prev of old.slots){
    const curr=map.slots.find(s=>s.category===prev.category&&s.order===prev.order);
    if(!curr||curr.sourceUrl!==prev.sourceUrl||curr.name!==prev.name||
-      (prev.itemId&&prev.itemId!==curr.itemId))
+      (prev.itemId&&(prev.itemId!==curr.itemId||prev.sha256!==curr.sha256))||
+      (prev.resolution==='excluded_noncontent'&&JSON.stringify(prev.exclusion)!==JSON.stringify(curr.exclusion)))
     throw Error('Overwriting mapped source/identity is unsafe: '+prev.name);
   }
   if(JSON.stringify(old.slots)===JSON.stringify(map.slots))return {path:p,changed:false};
@@ -79,8 +97,9 @@ export function saveMap(root,map){
 export function compactMap(map,category){
  validateMap(map);
  if(!['main','detail'].includes(category))throw Error('Invalid map category');
+ const rows=map.slots.filter(s=>s.category===category&&s.resolution!=='excluded_noncontent').sort((a,b)=>a.order-b.order);
  return {v:1,pid:map.productId,c:category,
-   items:map.slots.filter(s=>s.category===category&&s.itemId).map(s=>[s.order,s.itemId])};
+   items:rows.map((s,i)=>s.itemId?[i+1,s.itemId]:null).filter(Boolean)};
 }
 export function parseFolderMap(description){
  const value=String(description||''),a=value.indexOf(start),b=value.indexOf(end);

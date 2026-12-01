@@ -195,10 +195,10 @@ switch(command){
    break;
   }
   case 'batch': {
-   let parsed;try{parsed=parseBatchOptions(args)}catch(e){emit({status:'invalid_arguments',usage:'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3]',error:e.message},2);break}
+   let parsed;try{parsed=parseBatchOptions(args)}catch(e){emit({status:'invalid_arguments',usage:'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3] [--isolate-prior ID]',error:e.message},2);break}
    // The queue owns bounded child operations; a second aggregate timeout could
    // terminate the coordinator while a child still has an unresolved write.
-   simple('batch-capture.mjs',[parsed.file,parsed.mode,'--engine',parsed.engine],{operation:'batch',timeout:0});break;
+   simple('batch-capture.mjs',[parsed.file,parsed.mode,'--engine',parsed.engine,...(parsed.isolatePrior?['--isolate-prior',parsed.isolatePrior]:[])],{operation:'batch',timeout:0});break;
   }
   case 'recover-duplicates':if(args.length!==2||!/^[0-9]{8,16}$/.test(args[0])||
       !['--check','--apply'].includes(args[1]))
@@ -281,7 +281,7 @@ switch(command){
    'ecom industry --set <productId> <industryCode> <subcategoryCode> - manual-locked correction',
    'ecom industry --list [industryCode] - list stored classifications',
    'ecom capture-v3 "<full Tmall URL>" [outputRoot] - EXPERIMENTAL; disabled unless local config enables v3Experimental',
-  'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3] - serial verified queue; V3 requires local opt-in',
+  'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3] [--isolate-prior ID] - serial verified queue; V3 requires local opt-in',
    'ecom source-closeout AA|BB --check|--prepare | --apply <snapshotId> - preserve original IDs, unlink only snapshot sources',
    'ecom map-eagle <productId> --check|--apply - verify and mirror product-level order map',
    'ecom reconcile-reused <productId> --check|--apply - map proven reused source without new imports',

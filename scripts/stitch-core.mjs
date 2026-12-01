@@ -63,14 +63,22 @@ function run(exe,args,{timeout=180000}={}){
     stdio:['ignore','pipe','pipe'],maxBuffer:4*1024*1024});
   if(result.error||result.status!==0){
     const reason=result.error?.message||(result.stderr||result.stdout||'Unknown error').slice(-1300);
-    throw Error(exe+' failed: '+reason);
+    const error=Error(exe+' failed: '+reason);
+    if(result.error?.code)error.code=result.error.code;
+    throw error;
   }
   return result.stdout||'';
 }
+// FFprobe is read-only: allow exactly one retry on a real process timeout.
+// Do not retry invalid input, a missing executable, FFmpeg rendering or Eagle writes.
+export function runProbeWithRetry(runCommand,exe,args){
+  try{return runCommand(exe,args,{timeout:15000})}
+  catch(error){if(error?.code!=='ETIMEDOUT')throw error;return runCommand(exe,args,{timeout:30000})}
+}
 export function probe(file){
-  const text=run(process.env.STITCH_FFPROBE||'ffprobe',
+  const text=runProbeWithRetry(run,process.env.STITCH_FFPROBE||'ffprobe',
     ['-v','error','-select_streams','v:0','-show_entries','stream=width,height',
-      '-of','json',file],{timeout:15000});
+      '-of','json',file]);
   const {width,height}=JSON.parse(text).streams?.[0]||{};
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0)
     throw Error('ffprobe did not return image dimensions: '+file);

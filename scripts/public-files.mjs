@@ -10,13 +10,13 @@ export const publicStatic = [
   'package.json','package-lock.json','requirements-ocr.txt',
   'html3.html','eagle-plugin/manifest.json','eagle-plugin/index.html','eagle-plugin/logo.png',
   'config/local.example.json','config/README.md',
-  'docs/PIPELINE-RULES.md','docs/RECOVERY.md','docs/INSTALL-WINDOWS.md',
+  'docs/PIPELINE-RULES.md','docs/INDUSTRY-CLASSIFICATION.md','docs/RECOVERY.md','docs/INSTALL-WINDOWS.md',
   'docs/MCP-DEPENDENCIES.md','docs/GITHUB-RELEASE.md','docs/GIT-COLLABORATION.md',
   'docs/EAGLE-ARCHIVE-PLUGIN.md','docs/SHARED-RUNTIME.md'
 ];
 export const publicScripts = [
  'browser.mjs','capture.mjs','capture-policy.mjs','capture-store.mjs','captures.mjs',
- 'check-environment.mjs','chrome-connection.mjs','diagnose-open.mjs',
+ 'check-environment.mjs','chrome-connection.mjs','browser-response.mjs','diagnose-open.mjs',
  'eagle-readback.mjs','eagle-reconcile.mjs','html-preview.mjs',
  'lock-health-cli.mjs','lock-health.mjs','ocr.mjs','ocr-worker.py','setup-ocr.mjs',
  'package.mjs','probe-mcp.mjs','receipt-sync.mjs','reconcile-captures.mjs',
@@ -27,12 +27,12 @@ export const publicScripts = [
   'eagle-current.mjs','stitch-eagle-core.mjs','stitch-eagle.mjs',
    'eagle-migration-core.mjs','migrate-eagle-folders.mjs',
    'recover-eagle-local.mjs','eagle-batch.mjs',
-    'batch-core.mjs','batch-capture.mjs','verify-live-product.mjs',
+    'batch-core.mjs','batch-capture.mjs','batch-isolation.mjs','verify-live-product.mjs',
     'eagle-duplicate-core.mjs','recover-duplicates.mjs','chrome-navigation.mjs',
      'eagle-product-map.mjs','eagle-source-index.mjs','eagle-reuse-resolution.mjs','eagle-map-mirror.mjs','map-eagle-product.mjs','reconcile-reused.mjs',
       'v3-fingerprint.mjs','v3-index.mjs','v3-prefetch.mjs','v3-verify-prefetch.mjs',
       'v3-job-state.mjs','v3-eagle-import.mjs','v3-web-readback.mjs','v3-resume-no-write.mjs',
-      'v3-recovery-core.mjs','v3-resume-partial.mjs','workflow-lock.mjs','recover-product.mjs',
+      'v3-recovery-core.mjs','historical-source-evidence.mjs','library-relocation.mjs','v3-resume-partial.mjs','workflow-lock.mjs','recover-product.mjs',
       'eagle-request.mjs','copy-delivery.mjs','source-closeout-core.mjs','source-closeout.mjs',
        'industry-core.mjs','industry-eagle.mjs','industry-cli.mjs',
         'eagle-folder-layout.mjs','eagle-industry-move.mjs','industry-folder-cli.mjs'

@@ -1,6 +1,7 @@
 {
   "chromeMode": "project",
   "chromeDebugPort": 9222,
+  "browserResponseFallback": false,
   "eagleMcpUrl": "http://127.0.0.1:41596/mcp",
   "outputRoot": "output",
   "storageMode": "copy"

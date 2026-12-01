@@ -128,6 +128,24 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
  .phone{width:100%!important;border:0;border-radius:0;padding:0;background:none;box-shadow:none}
  .screen{border-radius:0;box-shadow:none}
 }
+.browse-nav[hidden]{display:none!important}
+.browse-nav{border:1px solid #dce2e9;border-radius:12px;padding:12px;background:#f5f7fa;display:grid;gap:10px}
+.browse-meta{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.browse-position{font-size:23px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.2;white-space:nowrap}
+.browse-scope{font-size:11px;color:#68778b;text-align:right;overflow-wrap:anywhere}
+.browse-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.browse-buttons button{min-height:38px;min-width:0;padding:6px;border:1px solid #cbd4df;border-radius:9px;background:#fff;color:#273245;font-size:12px;font-weight:600;cursor:pointer}
+.browse-buttons button:hover:not(:disabled){background:#e9edf3}
+.browse-buttons button:disabled{opacity:.43;cursor:default}
+.browse-buttons button:focus-visible{outline:3px solid #5c86dc;outline-offset:2px}
+.browse-hint{font-size:11px;color:#68778b;line-height:1.5;margin:0;text-align:center}
+.locate-panel[hidden]{display:none!important}
+.locate-panel{display:grid;gap:6px}
+.locate-panel .eagle-locate{background:#226d62;border-color:#1b6258;min-height:42px}
+.locate-panel .eagle-locate:hover:not(:disabled){background:#145348}
+.pick-folder:disabled{opacity:.48;cursor:default;box-shadow:none}
+.locate-hint{font-size:11px;line-height:1.55;color:#68778b;margin:0;text-align:center}
+@media(max-width:900px){.browse-nav{grid-column:1/-1}}
 </style>
 </head>
 <body>
@@ -142,7 +160,16 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
 <div class="toolbar" role="group" aria-label="预览控制栏">
   <div class="toolbar-info">
     <span class="toolbar-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.2"/><path d="M10.5 5h3M11.5 19h1"/></svg></span>
-    <div><strong>手机详情页预览</strong><small><span id="image-count">0</span> 张切片 &nbsp;|&nbsp; <span id="screen-width">390</span>px 屏宽</small></div>
+    <div><strong>手机详情页预览</strong><small><span id="image-count">0</span> <span id="image-kind">张切片</span> &nbsp;|&nbsp; <span id="screen-width">390</span>px 屏宽</small></div>
+  </div>
+  <div id="browse-nav" class="browse-nav" role="group" aria-label="同类目商品翻页" hidden>
+    <div class="browse-meta"><output id="browse-position" class="browse-position" aria-live="polite">1 / 1</output><span id="browse-scope" class="browse-scope"></span></div>
+    <div class="browse-buttons"><button id="browse-prev" type="button" aria-keyshortcuts="ArrowLeft" disabled>← 上一页</button><button id="browse-next" type="button" aria-keyshortcuts="ArrowRight" disabled>下一页 →</button></div>
+    <p class="browse-hint">目录位置 · ← → 翻页 · ↑ ↓ 滚动</p>
+  </div>
+  <div id="locate-panel" class="locate-panel" hidden>
+    <button id="eagle-locate" class="pick-folder eagle-locate" type="button" disabled aria-label="在 Eagle 中定位当前预览商品目录"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3"/><path d="M12 9v1M12 16v1M8 13h1M15 13h1"/></svg><span>在 Eagle 中定位</span></button>
+    <p id="locate-hint" class="locate-hint">定位商品根目录 · 子目录展示沿用 Eagle 设置</p>
   </div>
   <div class="toolbar-actions">
     <button class="pick-folder" type="button" data-pick-folder>
@@ -214,6 +241,11 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   let requestId=0;
   let dragging=0;
   let failures=0;
+  let navigation=null, navigationBusy=false, displayedToken=0;
+  let currentProduct=null,eagleLoading=false,locateBusy=false,returnTarget=null;
+  const locatePanel=document.getElementById('locate-panel'),locateBtn=document.getElementById('eagle-locate'),locateHint=document.getElementById('locate-hint');
+  const browseNav=document.getElementById('browse-nav'),browsePosition=document.getElementById('browse-position'),browseScope=document.getElementById('browse-scope');
+  const browsePrev=document.getElementById('browse-prev'),browseNext=document.getElementById('browse-next'),imageKind=document.getElementById('image-kind');
 
   function baseWidth(){return Math.min(390,Math.max(220,window.innerWidth-50));}
   function renderZoom(){
@@ -231,7 +263,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   renderZoom();
 
   document.querySelectorAll('[data-pick-folder]').forEach(button=>{
-    button.addEventListener('click',()=>input.click());
+    button.addEventListener('click',()=>{if(!locateBusy)input.click();});
   });
   function releaseUrls(){
     for(const url of activeUrls)URL.revokeObjectURL(url);
@@ -246,6 +278,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   }
   function loadFiles(files,folderName,token){
     if(token!==requestId)return;
+    clearProductLocation();eagleLoading=false;resetNavigation();displayedToken=token;imageKind.textContent='张切片';
     const all=Array.from(files||[]);
     const chosen=all.filter(file=>file&&file.name&&validExt.test(file.name))
       .sort((a,b)=>collator.compare(a.name,b.name)||a.name.localeCompare(b.name,'zh-CN'));
@@ -274,7 +307,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       img.loading=index<2?'eager':'lazy';
       img.decoding='async';
       img.addEventListener('error',()=>{
-        if(token!==requestId)return;
+        if(token!==displayedToken)return;
         failures++;
         const msg=document.createElement('span');
         msg.className='broken-image';
@@ -294,8 +327,8 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   input.addEventListener('change',()=>{
     const files=Array.from(input.files||[]);
     input.value='';
-    if(!files.length)return;
-    const token=++requestId;
+    if(!files.length||locateBusy)return;
+    const token=++requestId;clearProductLocation();eagleLoading=false;resetNavigation();
     const first=files[0].webkitRelativePath||'';
     const folder=first.split('/')[0]||'所选文件夹';
     // webkitdirectory also includes nested files: keep only direct children.
@@ -344,7 +377,8 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     event.preventDefault();
     dragging=0;
     document.body.classList.remove('is-dragging');
-    const token=++requestId;
+    if(locateBusy)return;
+    const token=++requestId;clearProductLocation();eagleLoading=false;resetNavigation();
     const dt=event.dataTransfer;
     const entries=Array.from(dt.items||[])
       .filter(item=>item.kind==='file'&&typeof item.webkitGetAsEntry==='function')
@@ -362,7 +396,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     }
     const looseFiles=Array.from(dt.files||[]);
     if(looseFiles.length){
-      loadFiles(looseFiles,'拖入的图片',token);
+      await loadDroppedFiles(looseFiles,token);
     }else{
       status.textContent='没有发现图片，请选择文件夹或拖入图片文件';
     }
@@ -370,6 +404,30 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
 
   // Eagle window-plugin bridge. The standalone HTML folder picker still works without Eagle.
   const eaglePattern=/^(?:Tmall|Taobao)-(\d{8,16})-detail-(\d{3,4})$/;
+  const longPattern=/^(Tmall|Taobao)-(\d{8,16})-detail-long-(\d{2,4})w(?:-part(\d+))?$/;
+  const productPattern=/^\d{8,16}$/;
+  const archiveRootPattern=/^电商平台批量采集(?:_\d{4}-\d{2}-\d{2})?$/;
+  class PageUnavailable extends Error{}
+  function libraryIdentity(api){return typeof api?.library?.path==='string'&&api.library.path?api.library.path:null;}
+  function resetNavigation(){
+    navigation=null;navigationBusy=false;updateNavigation();
+  }
+  function nextBrowseIndex(nav,direction,from=nav.index){
+    for(let i=from+direction;i>=0&&i<nav.entries.length;i+=direction)
+      if(!nav.unavailable.has(i))return i;
+    return -1;
+  }
+  function updateNavigation(){
+    updateLocateControls();
+    browseNav.hidden=!navigation;
+    if(!navigation){browsePrev.disabled=true;browseNext.disabled=true;return;}
+    browsePosition.textContent=(navigation.index+1)+' / '+navigation.entries.length;
+    browseScope.textContent=navigation.label+' · '+(navigation.mode==='long'?'长图':'切片');
+    browsePosition.setAttribute('aria-label','类目目录位置 '+(navigation.index+1)+' / '+navigation.entries.length);
+    browsePrev.disabled=navigationBusy||locateBusy||eagleLoading||nextBrowseIndex(navigation,-1)<0;
+    browseNext.disabled=navigationBusy||locateBusy||eagleLoading||nextBrowseIndex(navigation,1)<0;
+    browseNav.setAttribute('aria-busy',String(navigationBusy||locateBusy||eagleLoading));
+  }
   function eagleFileUrl(item){
     if(typeof item.fileURL==='string' && item.fileURL.startsWith('file:'))return item.fileURL;
     if(typeof item.filePath!=='string'||!item.filePath)return '';
@@ -379,17 +437,27 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   // Never let Eagle's current "All"/batch selection override an explicitly selected image.
   // Query results are not the authority for scope: item name, product and folder must agree.
   async function eagleFolderById(api,id){
-    return id&&api.folder?.getById?await api.folder.getById(id):null;
+    if(!id||!api.folder?.getById)return null;
+    const folder=await api.folder.getById(id);return folder?.id===id?folder:null;
   }
-  async function eagleDetailFolderForImage(api,focus,productId){
-    for(const id of (focus.folders||[])){
-      const folder=await eagleFolderById(api,id);
-      if(!folder||folder.name!=='详情页')continue;
+  async function productFromFolder(api,folder){
+    if(folder&&productPattern.test(String(folder.name)))return folder;
+    if(folder&&['主图','详情页'].includes(folder.name)){
       const parent=await eagleFolderById(api,folder.parent);
-      if(parent&&parent.name!==productId)continue;
-      return folder;
+      if(parent&&productPattern.test(String(parent.name)))return parent;
     }
     return null;
+  }
+  async function productForSelectedImage(api,item,pid,mode){
+    const matches=new Map();
+    for(const id of (item.folders||[])){
+      const folder=await eagleFolderById(api,id);
+      if(!folder||mode==='slice'&&folder.name!=='详情页'||mode==='long'&&String(folder.name)!==pid)continue;
+      const product=await productFromFolder(api,folder);
+      if(product&&String(product.name)===pid)matches.set(product.id,product);
+    }
+    if(matches.size>1)throw Error('选中图片关联多个同名商品目录，请明确选择一个商品文件夹。');
+    return [...matches.values()][0]||null;
   }
   function parseEagleFolderMap(description,productId){
     const text=String(description||'');
@@ -414,7 +482,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       const rows=[];
       for(const [order,itemId] of [...folderMap.items].sort((a,b)=>a[0]-b[0])){
         const item=byId.get(itemId);
-        if(!item||!validExt.test('.'+String(item.ext||''))||
+        if(!item||item.isDeleted===true||!validExt.test('.'+String(item.ext||''))||
            !Array.isArray(item.folders)||!item.folders.includes(folderId))
           throw Error('Eagle 映射素材不存在或未关联当前商品：'+itemId);
         const url=eagleFileUrl(item);
@@ -427,87 +495,214 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     const rows=[];
     for(const item of (items||[])){
       const match=String(item.name||'').match(eaglePattern);
-      if(!match||!validExt.test('.'+String(item.ext||'')))continue;
+      if(!match||item.isDeleted===true||!validExt.test('.'+String(item.ext||'')))continue;
       if(productId&&match[1]!==productId)continue;
       // Some host versions return a wider list for get({folders}). Enforce membership
       // when item.folders is available; fail closed if a folder was explicitly chosen.
       if(folderId&&(!Array.isArray(item.folders)||!item.folders.includes(folderId)))continue;
       const url=eagleFileUrl(item);
       if(!url)continue;
-      rows.push({productId:match[1],order:Number(match[2]),name:item.name,url});
+      rows.push({productId:match[1],order:Number(match[2]),name:item.name,url,itemId:item.id});
     }
     return rows.sort((a,b)=>a.order-b.order);
+  }
+  // The long-image name describes a width family and optional numbered parts.
+  // A product page is one family, never one page per part.
+  function selectLongRows(items,productId,folderId,preferredWidth=750,selectedId=null){
+    const candidates=[];
+    for(const item of items||[]){
+      const match=String(item.name||'').match(longPattern);
+      if(!match||match[2]!==productId||item.isDeleted===true||
+         !Array.isArray(item.folders)||!item.folders.includes(folderId))continue;
+      const width=Number(match[3]),part=match[4]?Number(match[4]):null;
+      if(width<32||width>8192||part!==null&&(!Number.isSafeInteger(part)||part<1))continue;
+      candidates.push({item,prefix:match[1],width,part});
+    }
+    if(!candidates.length)throw new PageUnavailable('没有可用的详情长图');
+    const chosen=selectedId?candidates.find(x=>x.item.id===selectedId):null;
+    if(selectedId&&!chosen)throw new PageUnavailable('所选长图未关联当前商品根目录');
+    const widths=[...new Set(candidates.map(x=>x.width))].sort((x,y)=>x-y);
+    const width=chosen?.width||(widths.includes(preferredWidth)?preferredWidth:widths.includes(750)?750:widths[0]);
+    const family=candidates.filter(x=>x.width===width&&(!chosen||x.prefix===chosen.prefix));
+    if(new Set(family.map(x=>x.prefix)).size!==1)throw new PageUnavailable('同宽长图存在多种命名来源，无法唯一选择');
+    const whole=family.filter(x=>x.part===null),parts=family.filter(x=>x.part!==null).sort((x,y)=>x.part-y.part);
+    if(whole.length>1||whole.length&&parts.length||!whole.length&&(parts.length<2||parts.some((x,i)=>x.part!==i+1)))
+      throw new PageUnavailable('长图分段不连续或同宽文件冲突');
+    const selected=whole.length?whole:parts;
+    const seen=new Set();
+    return selected.map((x,i)=>{
+      const item=x.item,url=eagleFileUrl(item);
+      if(!item.id||seen.has(item.id)||!url||!/^jpe?g$/i.test(String(item.ext||''))||
+         (item.width!=null&&Number(item.width)!==width)||
+         (item.height!=null&&!(Number(item.height)>0)))
+        throw new PageUnavailable('长图实体、格式或宽度异常');
+      seen.add(item.id);
+      return {productId,order:i+1,name:item.name,url,itemId:item.id,longWidth:width};
+    });
+  }
+  async function loadProductSource(api,product,mode,preferredWidth=750,selectedId=null){
+    if(!product||!productPattern.test(String(product.name)))throw new PageUnavailable('商品目录无效');
+    const productId=String(product.name);
+    if(mode==='long'){
+      const items=await api.item.get({folders:[product.id]});
+      // Keep only the selected family; no image bytes are decoded here.
+      const rows=selectLongRows(items,productId,product.id,preferredWidth,selectedId);
+      return {items,label:productId,productId,productFolderId:product.id,productParentId:product.parent??null,folderId:product.id,folderMap:null,mode,rows};
+    }
+    const details=(product.children||[]).filter(x=>x.name==='详情页');
+    if(details.length!==1)throw new PageUnavailable('商品缺少唯一详情页目录');
+    const folder=await eagleFolderById(api,details[0].id);
+    if(!folder||folder.parent!==product.id||folder.name!=='详情页')throw new PageUnavailable('详情页目录归属已变更');
+    let folderMap;
+    try{folderMap=parseEagleFolderMap(folder.description,productId);}catch(e){throw new PageUnavailable(e.message);}
+    const items=await api.item.get({folders:[folder.id]});
+    return {items,label:productId,productId,productFolderId:product.id,productParentId:product.parent??null,folderId:folder.id,folderMap,mode};
   }
   async function chooseEagleDetailItems(){
     const api=window.eagle;
     const selectedFolders=await api.folder.getSelected();
-    if((selectedFolders||[]).length>1)throw Error('选中了多个文件夹，请只选择一个商品的详情页。');
+    if((selectedFolders||[]).length>1)throw Error('选中了多个文件夹，请只选择一个商品。');
     const selected=selectedFolders&&selectedFolders[0];
-    let current=selected?await eagleFolderById(api,selected.id)||selected:null;
-    // Explicit detail-folder selection takes priority over a stale selected thumbnail.
+    const current=selected?await eagleFolderById(api,selected.id):null;
+    // An explicit detail folder wins over a stale selected thumbnail.
     if(current?.name==='详情页'){
-      const parent=await eagleFolderById(api,current.parent);
-      const pid=parent&&/^\d{8,16}$/.test(String(parent.name))?String(parent.name):null;
-      if(pid)return {items:await api.item.get({folders:[current.id]}),label:pid,
-          productId:pid,folderId:current.id,folderMap:parseEagleFolderMap(current.description,pid)};
+      const product=await productFromFolder(api,current);
+      if(!product)throw Error('详情页文件夹必须位于单个商品 ID 文件夹下。');
+      // Do not require parent.children here: old host mocks/versions can omit it.
+      return {items:await api.item.get({folders:[current.id]}),label:String(product.name),productId:String(product.name),
+        productFolderId:product.id,productParentId:product.parent??null,folderId:current.id,folderMap:parseEagleFolderMap(current.description,String(product.name)),mode:'slice'};
     }
+    const context=await productFromFolder(api,current);
+    const categoryRoot=!context&&current?await eagleFolderById(api,current.parent):null;
+    const selectedCategory=categoryRoot&&archiveRootPattern.test(String(categoryRoot.name))?current:null;
     const chosen=await api.item.getSelected();
-    const picked=(chosen||[]).filter(x=>eaglePattern.test(String(x.name||'')));
-    const chosenProducts=new Set(picked.map(x=>String(x.name).match(eaglePattern)[1]));
-    if(chosenProducts.size>1)throw Error('选中了多个商品的图片，请只选一张详情图。');
-    if(picked.length){
-      const focus=picked[0];
-      const pid=[...chosenProducts][0];
-      const folder=await eagleDetailFolderForImage(api,focus,pid);
-      const items=folder
-        ?await api.item.get({folders:[folder.id]})
-        :await api.item.get({keywords:[pid+'-detail-']});
-      return {items,label:pid,productId:pid,folderId:folder?.id||null,
-        folderMap:folder?parseEagleFolderMap(folder.description,pid):null};
+    const picked=(chosen||[]).filter(x=>longPattern.test(String(x.name||''))||eaglePattern.test(String(x.name||'')));
+    const relevant=context?picked.filter(x=>x.folders?.includes(context.id)||eaglePattern.test(String(x.name||''))&&String(x.name).match(eaglePattern)[1]===String(context.name)):picked;
+    const parsed=relevant.map(item=>{
+      const long=String(item.name).match(longPattern);
+      return {item,mode:long?'long':'slice',pid:long?long[2]:String(item.name).match(eaglePattern)[1],width:long?Number(long[3]):null};
+    });
+    const products=new Set(parsed.map(x=>x.pid));
+    if(products.size>1)throw Error('选中了多个商品的图片，请只选一个商品。');
+    const selectedLong=parsed.filter(x=>x.mode==='long');
+    if(selectedLong.length){
+      if(new Set(selectedLong.map(x=>x.width)).size>1)throw Error('请只选择一个宽度的详情长图。');
+      const pick=selectedLong[0],product=await productForSelectedImage(api,pick.item,pick.pid,'long');
+      if(!product||context&&product.id!==context.id||selectedCategory&&product.parent!==selectedCategory.id)throw Error('所选长图不属于当前商品或类目。');
+      return loadProductSource(api,product,'long',pick.width,pick.item.id);
     }
-    if(current){
-      let folder=current.name==='详情页'?current:null;
-      if(current.name==='主图'&&current.parent)
-        current=await eagleFolderById(api,current.parent)||current;
-      if(!folder)folder=(current.children||[]).find(child=>child.name==='详情页')||null;
-      if(folder){
-        folder=await eagleFolderById(api,folder.id)||folder;
-        const parent=await eagleFolderById(api,folder.parent);
-        const pid=parent&&/^\d{8,16}$/.test(String(parent.name))?String(parent.name):
-          /^\d{8,16}$/.test(String(current.name))?String(current.name):null;
-        if(!pid)throw Error('详情页文件夹必须位于单个商品 ID 文件夹下。');
-        return {items:await api.item.get({folders:[folder.id]}),label:pid,
-          productId:pid,folderId:folder.id,folderMap:parseEagleFolderMap(folder.description,pid)};
+    if(context)return loadProductSource(api,context,'slice');
+    const pick=parsed[0];
+    if(pick){
+      const product=await productForSelectedImage(api,pick.item,pick.pid,'slice');
+      if(product){
+        if(selectedCategory&&product.parent!==selectedCategory.id)throw Error('所选详情图不属于当前类目。');
+        return loadProductSource(api,product,'slice');
       }
+      if(selectedCategory)throw Error('所选详情图不属于当前类目。');
+      // Compatibility: legacy unfiled slices can be previewed, but cannot
+      // establish a verified same-category browsing context.
+      return {items:await api.item.get({keywords:[pick.pid+'-detail-']}),label:pick.pid,productId:pick.pid,
+        productFolderId:null,folderId:null,folderMap:null,mode:'slice'};
     }
-    throw Error('请在 Eagle 先选择某商品的「详情页」文件夹，或选中一张详情图。');
+    throw Error('请在 Eagle 选择商品「详情页」、商品目录或一张详情长图。');
   }
-  function displayEagleItems(items,label,token,productId=null,folderId=null,folderMap=null){
-    const rows=filterEagleDetailRows(items,productId,folderId,folderMap);
-    if(!rows.length)throw Error('当前选择中没有符合商品 ID 和详情页分类的图片。');
+  async function buildBrowseQueue(api,source){
+    const product=await eagleFolderById(api,source.productFolderId);
+    if(!product||String(product.name)!==source.productId)return null;
+    const category=await eagleFolderById(api,product.parent);
+    if(!category||archiveRootPattern.test(String(category.name)))return null;
+    const root=await eagleFolderById(api,category.parent);
+    if(!root||!archiveRootPattern.test(String(root.name)))return null;
+    const candidates=(category.children||[]).filter(x=>x?.id&&productPattern.test(String(x.name))&&(!x.parent||x.parent===category.id));
+    // Keep the host folder-array order as a snapshot. It is intentionally not
+    // the Eagle grid's visual sort/filter order.
+    const counts=new Map();for(const f of candidates)counts.set(String(f.name),(counts.get(String(f.name))||0)+1);
+    const seen=new Set(),entries=[];
+    for(const f of candidates){
+      if(counts.get(String(f.name))!==1||seen.has(f.id))continue;
+      seen.add(f.id);entries.push({id:f.id,productId:String(f.name)});
+    }
+    const index=entries.findIndex(x=>x.id===product.id&&x.productId===source.productId);
+    if(index<0)return null;
+    return {categoryId:category.id,label:String(category.name),entries,index,mode:source.mode,
+      preferredWidth:source.rows?.[0]?.longWidth||750,libraryPath:libraryIdentity(api),unavailable:new Set()};
+  }
+  async function navigateProduct(direction){
+    const nav=navigation;
+    if(!nav||navigationBusy||eagleLoading||locateBusy||nextBrowseIndex(nav,direction)<0)return;
+    returnTarget=null;
+    const api=window.eagle,token=++requestId;
+    navigationBusy=true;updateNavigation();
+    const skipped=[];
+    try{
+      const assertLibrary=()=>{
+        if(nav.libraryPath!==null&&libraryIdentity(api)!==nav.libraryPath)
+          throw Error('Eagle 素材库已切换，请重新从 Eagle 加载');
+      };
+      assertLibrary();
+      let i=nextBrowseIndex(nav,direction);
+      while(i>=0){
+        if(token!==requestId||navigation!==nav)return;
+        const entry=nav.entries[i];status.textContent='正在读取商品 '+entry.productId+'…';
+        try{
+          const product=await eagleFolderById(api,entry.id);
+          if(!product||String(product.name)!==entry.productId||product.parent!==nav.categoryId)
+            throw new PageUnavailable('商品目录已移动或删除');
+          const source=await loadProductSource(api,product,nav.mode,nav.preferredWidth);
+          if(token!==requestId||navigation!==nav)return;
+          assertLibrary();
+          displayEagleItems(source.items,source.label,token,source.productId,source.folderId,source.folderMap,source.mode,source.rows);
+          commitProductLocation(source,token,libraryIdentity(api));
+          nav.index=i;window.scrollTo(0,0);
+          if(skipped.length)status.textContent+=' · 已跳过 '+skipped.join('；');
+          return;
+        }catch(e){
+          if(token!==requestId||navigation!==nav)return;
+          if(!(e instanceof PageUnavailable))throw e;
+          nav.unavailable.add(i);skipped.push(entry.productId+'（'+e.message+'）');
+          i=nextBrowseIndex(nav,direction,i);
+        }
+      }
+      status.textContent='此方向没有其他可预览商品'+(skipped.length?' · 已跳过 '+skipped.join('；'):'');
+    }catch(e){
+      if(token===requestId&&navigation===nav){
+        if(nav.libraryPath!==null&&libraryIdentity(api)!==nav.libraryPath){clearProductLocation();resetNavigation();}
+        status.textContent='翻页未完成，保留当前画面：'+String(e.message||e);
+      }
+    }finally{
+      if(token===requestId&&navigation===nav){navigationBusy=false;updateNavigation();}
+    }
+  }
+  function displayEagleItems(items,label,token,productId=null,folderId=null,folderMap=null,mode='slice',longRows=null){
+    let rows;
+    try{rows=mode==='long'?(longRows||selectLongRows(items,productId,folderId)):filterEagleDetailRows(items,productId,folderId,folderMap);}
+    catch(e){throw new PageUnavailable(e.message);}
+    if(!rows.length)throw new PageUnavailable('当前选择中没有符合商品 ID 和详情页分类的图片。');
     const products=new Set(rows.map(x=>x.productId));
-    if(products.size!==1)throw Error('当前目录包含多个商品，请先选择单个商品的「详情页」文件夹。');
+    if(products.size!==1)throw new PageUnavailable('当前目录包含多个商品，请先选择单个商品的「详情页」文件夹。');
     const numbers=new Set(rows.map(x=>x.order));
-    if(numbers.size!==rows.length)throw Error('发现重复详情序号，无法安全排序。');
+    if(numbers.size!==rows.length)throw new PageUnavailable('发现重复详情序号，无法安全排序。');
     const missing=[];
     for(let n=1;n<=rows[rows.length-1].order;n++)if(!numbers.has(n))missing.push(n);
     images.replaceChildren();
     releaseUrls();
     failures=0;
+    displayedToken=token;imageKind.textContent=mode==='long'?'张长图/分段':'张切片';
     countLabel.textContent=String(rows.length);
     const name=[...products][0];
-    title.textContent=name+' · Eagle 详情预览';
+    title.textContent=name+(mode==='long'?' · 长图预览':' · 详情预览');
     document.title=name+'｜Eagle 手机预览';
     const fragment=document.createDocumentFragment();
     rows.forEach((entry,index)=>{
       const figure=document.createElement('figure');
       const img=document.createElement('img');
       img.src=entry.url;
-      img.alt='详情图 '+entry.order+'：'+entry.name;
+      img.alt=(mode==='long'?'详情长图 ':'详情图 ')+entry.order+'：'+entry.name;
       img.loading=index<2?'eager':'lazy';
       img.decoding='async';
       img.addEventListener('error',()=>{
-        if(token!==requestId)return;
+        if(token!==displayedToken)return;
         failures++;
         const msg=document.createElement('span');
         msg.className='broken-image';
@@ -521,31 +716,265 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     images.appendChild(fragment);
     images.hidden=false;
     empty.hidden=true;
-    subtitle.textContent='商品 '+name+' · '+rows.length+' 张 · 直接读取 Eagle 原图（不复制）';
-    status.textContent='已加载 '+rows.length+' 张 Eagle 图片'+
+    subtitle.textContent='商品 '+name+' · '+rows.length+(mode==='long'?' 张长图/分段 · '+rows[0].longWidth+'px':' 张切片')+' · 直接读取 Eagle 文件（不复制）';
+    status.textContent=mode==='long'?'已加载 '+rows.length+' 张 Eagle 长图'+(rows.length>1?' · 按分段顺序展示':''):
+      '已加载 '+rows.length+' 张 Eagle 图片'+
       (missing.length?' · 缺少序号 '+missing.join('、'):' · 连续序号完整')+
       ' · GIF 保留动画'+(folderMap?' · 按商品映射排序':'');
   }
+  // A drop is an explicit source, independent of the main window's selection.
+  // Only an actual current-library original can establish an Eagle identity.
+  function normalizeDropPath(value){
+    if(typeof value!=='string'||!value||value.includes('\0'))return null;
+    const p=value.replace(/\\/g,'/').replace(/\/+$/,'');
+    if(!/^[a-z]:\//i.test(p)&&!/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(p))return null;
+    const parts=p.split('/');
+    if(parts.some(x=>x==='.'||x==='..')||p.slice(p.startsWith('//')?2:0).includes('//'))return null;
+    return p.toLowerCase();
+  }
+  function originalItemPath(item){
+    const p=normalizeDropPath(item.filePath);
+    if(p)return p;
+    if(typeof item.fileURL!=='string'||!item.fileURL.startsWith('file:'))return null;
+    try{
+      const u=new URL(item.fileURL);
+      if(u.protocol!=='file:'||u.search||u.hash||u.username||u.password)return null;
+      const path=decodeURIComponent(u.pathname);
+      return normalizeDropPath(u.hostname&&u.hostname!=='localhost'?'//'+u.hostname+path:path.replace(/^\/(?=[a-z]:\/)/i,''));
+    }catch{return null;}
+  }
+  function dropOriginalPath(file){
+    let legacy=null,modern=null;
+    try{const raw=file.path,path=normalizeDropPath(raw);if(path)legacy={raw,path};}catch{}
+    // Electron 32+ removed File.path. Use its documented API if the host
+    // exposes Node require; do not change Electron security or preload settings.
+    try{
+      if(typeof require==='function'){
+        const util=require('electron')?.webUtils;
+        if(typeof util?.getPathForFile==='function'){
+          const raw=util.getPathForFile(file),path=normalizeDropPath(raw);
+          if(path)modern={raw,path};
+        }
+      }
+    }catch{}
+    return legacy&&modern&&legacy.path!==modern.path?null:modern||legacy;
+  }
+  function candidateFromDrop(file,libraryPath){
+    const root=normalizeDropPath(libraryPath),original=dropOriginalPath(file),path=original?.path;
+    if(!root||!path||!path.startsWith(root+'/images/'))return null;
+    // Preserve the original case of the ID for the API.
+    const relative=original.raw.replace(/\\/g,'/').slice(root.length+8);
+    const match=relative.match(/^([A-Za-z0-9_-]{6,64})\.info\/([^/]+)$/i);
+    if(!match||!validExt.test(match[2])||String(file.name||'').toLowerCase()!==match[2].toLowerCase())return null;
+    return {id:match[1],path};
+  }
+  async function sourceForDroppedItems(api,files,libraryPath,guard){
+    if(!libraryPath||typeof api?.item?.getById!=='function')throw new PageUnavailable('当前宿主未提供素材身份读取接口');
+    if(!files.length||files.length>64)throw new PageUnavailable('拖入文件数量超出单次商品识别范围');
+    const candidates=files.map(file=>candidateFromDrop(file,libraryPath));
+    if(candidates.some(x=>!x))throw new PageUnavailable('未取得当前 Eagle 库的原始文件路径');
+    const identified=[],seen=new Set(),folders=new Map();
+    async function folderById(id){
+      if(!folders.has(id)){const folder=await eagleFolderById(api,id);guard();folders.set(id,folder);}
+      return folders.get(id);
+    }
+    for(let i=0;i<candidates.length;i++){
+      const candidate=candidates[i],file=files[i];
+      if(seen.has(candidate.id))throw new PageUnavailable('重复拖入相同素材');
+      seen.add(candidate.id);
+      const item=await api.item.getById(candidate.id);guard();
+      if(!item||item.id!==candidate.id||item.isDeleted===true||
+         originalItemPath(item)!==candidate.path||!validExt.test('.'+String(item.ext||''))||
+         !Array.isArray(item.folders)||item.folders.length>64||
+         (Number.isFinite(item.size)&&Number.isFinite(file.size)&&item.size!==file.size))
+        throw new PageUnavailable('素材原始路径或身份校验未通过');
+      const long=String(item.name||'').match(longPattern),slice=String(item.name||'').match(eaglePattern);
+      const matches=new Map();
+      for(const fid of new Set(item.folders)){
+        const folder=await folderById(fid);
+        if(!folder)continue;
+        if(long){
+          if(String(folder.name)===long[2])matches.set(folder.id,{product:folder,sourceFolderId:folder.id,mode:'long',width:Number(long[3]),prefix:long[1]});
+          continue;
+        }
+        if(folder.name!=='详情页')continue;
+        const product=await folderById(folder.parent);
+        if(!product||!productPattern.test(String(product.name)))continue;
+        const mapping=parseEagleFolderMap(folder.description,String(product.name));
+        // A reused physical original may have another product's old name.
+        // For mapped detail folders the actual logical mapping is authoritative.
+        if(mapping?!mapping.items.some(x=>x[1]===item.id):!slice||slice[1]!==String(product.name))continue;
+        matches.set(folder.id,{product,sourceFolderId:folder.id,mode:'slice',width:null,prefix:null});
+      }
+      if(matches.size!==1)throw new PageUnavailable('素材的商品归属不存在或不唯一');
+      identified.push({item,candidate,...matches.values().next().value});
+    }
+    const first=identified[0];
+    if(identified.some(x=>x.product.id!==first.product.id||x.sourceFolderId!==first.sourceFolderId||
+       x.mode!==first.mode||x.width!==first.width||x.prefix!==first.prefix))
+      throw new PageUnavailable('一次仅能关联同一商品、同一预览模式及宽度的素材');
+    const source=await loadProductSource(api,first.product,first.mode,first.width||750,first.mode==='long'?first.item.id:null);guard();
+    if(source.folderId!==first.sourceFolderId)throw new PageUnavailable('商品目录归属已变更');
+    const rows=source.mode==='long'?source.rows:filterEagleDetailRows(source.items,source.productId,source.folderId,source.folderMap);
+    for(const x of identified){
+      const actual=source.items.filter(y=>y.id===x.item.id);
+      if(actual.length!==1||actual[0].isDeleted===true||originalItemPath(actual[0])!==x.candidate.path||
+         !actual[0].folders?.includes(source.folderId)||!rows.some(row=>row.itemId===x.item.id))
+        throw new PageUnavailable('拖入素材不在当前商品的有效预览序列中');
+    }
+    return source;
+  }
+  async function loadDroppedFiles(files,token){
+    const api=window.eagle,libraryPath=libraryIdentity(api);
+    if(!api?.item?.get||!api?.folder?.getById){loadFiles(files,'拖入的图片',token);return;}
+    eagleLoading=true;updateNavigation();
+    status.textContent='正在识别拖入图片的 Eagle 商品归属…';
+    const guard=()=>{
+      if(token!==requestId||libraryIdentity(api)!==libraryPath)throw Error('请求或素材库已变更');
+    };
+    try{
+      const source=await sourceForDroppedItems(api,files,libraryPath,guard);guard();
+      await commitEagleSource(api,source,token,libraryPath);
+    }catch(err){
+      if(token===requestId){
+        loadFiles(files,'拖入的图片',token);
+        status.textContent+=' · 离线预览：'+String(err.message||err)+'；可在 Eagle 选中原素材后点击「从 Eagle 加载」';
+      }
+    }finally{
+      if(token===requestId){eagleLoading=false;updateNavigation();}
+    }
+  }
+  async function commitEagleSource(api,source,token,initialLibrary){
+    if(token!==requestId)return;
+    if(initialLibrary!==null&&libraryIdentity(api)!==initialLibrary)throw Error('Eagle 素材库已切换，请重新加载');
+    displayEagleItems(source.items,source.label,token,source.productId,source.folderId,source.folderMap,source.mode,source.rows);
+    commitProductLocation(source,token,initialLibrary);window.scrollTo(0,0);
+    try{
+      const nav=await buildBrowseQueue(api,source);
+      if(token===requestId&&initialLibrary===libraryIdentity(api)){navigation=nav;updateNavigation();}
+      else if(token===requestId){clearProductLocation();resetNavigation();status.textContent+=' · 素材库已切换，请重新加载';}
+    }catch(e){if(token===requestId)status.textContent+=' · 无法建立同类目翻页：'+String(e.message||e);}
+  }
   async function loadFromEagle(){
-    const token=++requestId;
+    if(locateBusy)return;
+    const token=++requestId;eagleLoading=true;clearProductLocation();resetNavigation();
+    const api=window.eagle,initialLibrary=libraryIdentity(api);
     status.textContent='正在从 Eagle 读取当前商品…';
     try{
-      const {items,label,productId,folderId,folderMap}=await chooseEagleDetailItems();
-      if(token===requestId)displayEagleItems(items,label,token,productId,folderId,folderMap);
+      const source=await chooseEagleDetailItems();
+      await commitEagleSource(api,source,token,initialLibrary);
     }catch(err){
       if(token===requestId){
         status.textContent='Eagle 加载未完成：'+String(err.message||err);
-        if(images.hidden)showEmpty('请在 Eagle 选择商品详情页','选择「详情页」文件夹或任意一张详情图，再点击「从 Eagle 加载」。');
+        if(images.hidden)showEmpty('请在 Eagle 选择商品详情页','选择商品目录、详情页文件夹或一张拼接长图，再点击「从 Eagle 加载」。');
       }
+    }finally{
+      if(token===requestId){eagleLoading=false;updateNavigation();}
     }
   }
+
+  // Location is bound to the page that was actually committed to the DOM,
+  // independently of the optional category queue and the host's later selection.
+  function clearProductLocation(){currentProduct=null;returnTarget=null;updateLocateControls();}
+  function commitProductLocation(source,token,libraryPath){
+    currentProduct=source.productFolderId&&source.productId&&libraryPath?{
+      folderId:source.productFolderId,productId:source.productId,parentId:source.productParentId??null,
+      sourceFolderId:source.folderId,mode:source.mode,libraryPath,token
+    }:null;
+    returnTarget=null;updateLocateControls();
+  }
+  function updateLocateControls(){
+    const api=window.eagle,ctx=currentProduct;
+    const capable=typeof api?.folder?.open==='function';
+    const valid=!!ctx&&ctx.token===displayedToken&&libraryIdentity(api)===ctx.libraryPath;
+    locatePanel.hidden=!ctx||!api;
+    locateBtn.disabled=!valid||!capable||eagleLoading||navigationBusy||locateBusy;
+    locateBtn.setAttribute('aria-busy',String(locateBusy));
+    eagleLoadBtn.disabled=locateBusy;
+    locateHint.textContent=!capable?'当前 Eagle 版本未提供目录定位接口':
+      !valid?'素材库已切换，请重新加载':'定位商品根目录 · 子目录展示沿用 Eagle 设置';
+  }
+  function invalidateLibrary(){
+    ++requestId;eagleLoading=false;clearProductLocation();resetNavigation();
+    status.textContent='Eagle 素材库已切换，请重新从 Eagle 加载';
+  }
+  function selectedMatches(folders,id){
+    return Array.isArray(folders)&&folders.length===1&&folders[0]?.id===id;
+  }
+  async function locateCurrentProduct(){
+    const ctx=currentProduct,api=window.eagle;
+    if(!ctx||locateBusy||navigationBusy||eagleLoading||typeof api?.folder?.open!=='function')return;
+    if(libraryIdentity(api)!==ctx.libraryPath){invalidateLibrary();return;}
+    locateBusy=true;returnTarget=null;updateNavigation();
+    let opened=false,verified=false,front=false,frontError=false;
+    const guard=()=>{
+      if(currentProduct!==ctx||displayedToken!==ctx.token||libraryIdentity(api)!==ctx.libraryPath)
+        throw Error('预览或素材库已变更，请重新加载');
+    };
+    try{
+      status.textContent='正在定位商品 '+ctx.productId+'…';
+      const folder=await eagleFolderById(api,ctx.folderId);guard();
+      if(!folder||String(folder.name)!==ctx.productId||(folder.parent??null)!==ctx.parentId)
+        throw Error('商品目录已移动、改名或删除，请重新加载');
+      if(ctx.mode==='slice'){
+        const detail=await eagleFolderById(api,ctx.sourceFolderId);guard();
+        if(!detail||detail.name!=='详情页'||detail.parent!==ctx.folderId)
+          throw Error('详情页目录归属已变更，请重新加载');
+      }else if(ctx.sourceFolderId!==ctx.folderId)throw Error('长图归属未验证，请重新加载');
+      // Official UI-only methods. Never change folder memberships or preferences.
+      await api.folder.open(ctx.folderId);opened=true;guard();
+      if(typeof api.app?.show==='function'){
+        try{front=await api.app.show()===true;}catch{frontError=true;}
+        guard();
+      }
+      // A host may resolve open before selection has updated. Read only, bounded.
+      for(const delay of [0,100,250,500]){
+        if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+        guard();const selected=await api.folder.getSelected();guard();
+        if(selectedMatches(selected,ctx.folderId)){verified=true;break;}
+      }
+      if(!verified)throw Error('Eagle 尚未确认选中目标目录，请检查主窗口');
+      returnTarget=ctx;
+      status.textContent='已定位商品 '+ctx.productId+
+        (front?' · Eagle 主窗口已唤起':frontError?' · 主窗口唤起失败，请手动切换':' · 请切换至 Eagle 主窗口')+
+        ' · 如需全部下级素材，请勾选「显示子文件夹内容」';
+    }catch(e){
+      if(libraryIdentity(api)!==ctx.libraryPath){invalidateLibrary();}
+      else if(currentProduct===ctx)
+        status.textContent=(opened?'已发送目录定位，但未确认：':'定位未完成：')+String(e.message||e)+' · 保留当前预览';
+    }finally{locateBusy=false;updateNavigation();}
+  }
+  async function handlePluginRun(){
+    if(locateBusy)return;
+    const ctx=returnTarget,token=requestId,api=window.eagle;
+    returnTarget=null;
+    if(ctx&&ctx===currentProduct&&libraryIdentity(api)===ctx.libraryPath){
+      try{
+        const selected=await api.folder.getSelected();
+        if(token!==requestId||ctx!==currentProduct||locateBusy)return;
+        if(libraryIdentity(api)===ctx.libraryPath&&selectedMatches(selected,ctx.folderId))return;
+      }catch{if(token!==requestId||locateBusy)return;}
+    }
+    if(token===requestId)await loadFromEagle();
+  }
+  locateBtn.addEventListener('click',locateCurrentProduct);
+  browsePrev.addEventListener('click',()=>navigateProduct(-1));
+  browseNext.addEventListener('click',()=>navigateProduct(1));
+  document.addEventListener('keydown',event=>{
+    if(!navigation||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||
+      !['ArrowLeft','ArrowRight'].includes(event.key)||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"]'))return;
+    event.preventDefault();
+    if(!event.repeat)navigateProduct(event.key==='ArrowLeft'?-1:1);
+  });
   if(window.eagle?.item?.get&&window.eagle?.folder?.getSelected){
     eagleLoadBtn.hidden=false;
     eagleLoadBtn.addEventListener('click',loadFromEagle);
     if(typeof window.eagle.onPluginCreate==='function')
       window.eagle.onPluginCreate(()=>{loadFromEagle();});
     if(typeof window.eagle.onPluginRun==='function')
-      window.eagle.onPluginRun(()=>{loadFromEagle();});
+      window.eagle.onPluginRun(handlePluginRun);
+    if(typeof window.eagle.onLibraryChanged==='function')window.eagle.onLibraryChanged(invalidateLibrary);
+    updateLocateControls();
     // Some host builds have already fired onPluginCreate before the page script runs.
     Promise.resolve().then(loadFromEagle);
   }
