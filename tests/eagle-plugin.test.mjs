@@ -82,7 +82,7 @@ test('dense read-only delivery preview is accepted by the unchanged V1 plugin pa
 
 
 // Exercise the actual self-contained script, not a second navigation implementation.
-function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true}={}){
+function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true,dropPaths=false,modernPaths=false}={}){
   const html=readFileSync(join(root,'html3.html'),'utf8'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   class Element{
     constructor(){this.children=[];this.listeners=new Map();this.style={setProperty:()=>{}};this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.classList={add(){},remove(){}};}
@@ -112,32 +112,41 @@ function navigationHarness({selection='long',missing=[],broken=[],delay=null,loc
   const itemGroups=products.map((p,i)=>missing.includes(i)?[]:broken.includes(i)?[long(i,750,1),long(i,750,3)]:[long(i,750)]);
   itemGroups[1]=[long(1,750),long(1,900,2),long(1,900,1)];
   const sliceGroups=products.map((p,i)=>[{id:'SLICE'+i,name:'Tmall-'+pids[i]+'-detail-001',ext:'gif',folders:[details[i].id],fileURL:'file:///fixture/'+i+'.gif'}]);
+  if(dropPaths)for(const item of [...itemGroups.flat(),...sliceGroups.flat()]){
+    item.filePath='D:\\Fixture\\eagle.library\\images\\'+item.id+'.info\\'+item.name+'.'+item.ext;
+    item.fileURL='file:///'+item.filePath.replace(/\\/g,'/').split('/').map((x,i)=>i===0?x:encodeURIComponent(x)).join('/');
+    item.size=1000;
+  }
   // V1 supports two logical positions referencing a shared original physical ID.
   details[1].description='[ECOM-PRODUCT-MAP-V1]\n'+JSON.stringify({v:1,pid:pids[1],c:'detail',items:[[1,'SLICE1'],[2,'SLICE1']]})+'\n[/ECOM-PRODUCT-MAP-V1]';
-  const state={folders:selection==='slice'?[details[1]]:[products[1]],items:selection==='slice'?[]:[itemGroups[1][1]],failFolder:null,scrolls:0,queries:[],delay,libraryPath:'fixture-library',opens:[],shows:0,openDelay:null,folderDelay:null,openFault:false,showResult:true,showFault:false,confirmSelection:true};
+  const state={folders:selection==='slice'?[details[1]]:[products[1]],items:selection==='slice'?[]:[itemGroups[1][1]],failFolder:null,scrolls:0,queries:[],delay,libraryPath:dropPaths?'D:\\Fixture\\eagle.library':'fixture-library',itemReads:[],itemDelay:null,opens:[],shows:0,openDelay:null,folderDelay:null,openFault:false,showResult:true,showFault:false,confirmSelection:true};
   const api={library:{get path(){return state.libraryPath}},folder:{getSelected:async()=>state.folders,getById:async id=>{if(state.folderDelay)await state.folderDelay(id);return roots.get(id)||null}},
     app:{},
-    item:{getSelected:async()=>state.items,get:async options=>{
+    item:{getSelected:async()=>state.items,getById:async id=>{state.itemReads.push(id);if(state.itemDelay)await state.itemDelay(id);return [...itemGroups.flat(),...sliceGroups.flat()].find(x=>x.id===id)||null;},get:async options=>{
       const id=options.folders?.[0];state.queries.push(id||'keyword');
       if(state.failFolder===id)throw Error('simulated transport fault');
       if(state.delay)await state.delay(id);
       const p=products.findIndex(x=>x.id===id),d=details.findIndex(x=>x.id===id);
       // Include an unrelated item to ensure even wide host responses stay scoped.
-      return p>=0?[...itemGroups[p],long(3,750)]:d>=0?sliceGroups[d]:[];
+      return p>=0?[...itemGroups[p],...(p===3?[]:[long(3,750)])]:d>=0?sliceGroups[d]:[];
     },getAll(){throw Error('unscoped full-library query');}},
     onPluginCreate(){},onPluginRun(fn){state.rerun=fn},onLibraryChanged(fn){state.libraryChanged=fn}};
   if(locationAPI)api.folder.open=async id=>{state.opens.push(id);if(state.openDelay)await state.openDelay(id);if(state.openFault)throw Error('open fault');if(state.confirmSelection)state.folders=[roots.get(id)];};
   if(showAPI)api.app.show=async()=>{state.shows++;if(state.showFault)throw Error('show fault');return state.showResult};
   const window=new Element();Object.assign(window,{eagle:api,innerWidth:1160,scrollTo(){state.scrolls++}});
-  const objectURL={createObjectURL:file=>'blob:fixture/'+file.name,revokeObjectURL(){}};
-  new Script(script,{filename:'html3-inline.js'}).runInNewContext({document,window,URL:objectURL,Intl,console,setTimeout:(fn)=>setImmediate(fn)});
+  class FixtureURL extends URL{static createObjectURL(file){return 'blob:fixture/'+file.name;}static revokeObjectURL(){}}
+  const globals={document,window,URL:FixtureURL,Intl,console,setTimeout:(fn)=>setImmediate(fn)};
+  if(modernPaths)globals.require=id=>{assert.equal(id,'electron');return {webUtils:{getPathForFile:file=>file.modernPath||''}};};
+  new Script(script,{filename:'html3-inline.js'}).runInNewContext(globals);
   const tick=()=>new Promise(r=>setImmediate(r));
   async function waitFor(predicate,label){for(let i=0;i<100;i++){if(predicate())return;await tick();}throw Error('Timed out: '+label);}
   const title=()=>get('page-title').textContent,position=()=>get('browse-position').textContent,imgs=()=>get('images').children.map(f=>f.children[0]);
   const key=async(key,extra={})=>{
     let prevented=false;await document.fire('keydown',{key,target:{closest:()=>null},preventDefault(){prevented=true},...extra});return prevented;
   };
-  return {state,roots,products,details,pids,itemGroups,sliceGroups,get,api,document,title,position,imgs,key,waitFor,
+  const drop=(files,items=[])=>document.fire('drop',{dataTransfer:{types:['Files'],files,items},preventDefault(){}});
+  const fileFor=item=>({name:item.name+'.'+item.ext,size:item.size,path:item.filePath});
+  return {state,roots,products,details,pids,itemGroups,sliceGroups,get,api,document,title,position,imgs,key,waitFor,drop,fileFor,
     ready:()=>waitFor(()=>!get('browse-nav').hidden&&!get('browse-next').disabled,'initial browse queue')};
 }
 test('long preview uses same-category snapshot order, groups parts, preserves zoom and leaves scroll/slider keys alone',async()=>{
@@ -283,4 +292,103 @@ test('failed reload cannot locate an earlier retained preview and new selection 
   assert.deepEqual(h.state.opens,['PRODUCT1','PRODUCT2']);
   h.state.failFolder='PRODUCT2';await h.get('eagle-load').click();
   assert.equal(h.get('locate-panel').hidden,true);await h.get('eagle-locate').click();assert.equal(h.state.opens.length,2);
+});
+
+
+test('dropping a different Eagle long image restores navigation and locator without using stale host selection',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  h.get('zoom-slider').value='145';await h.get('zoom-slider').fire('input');
+  const item=h.itemGroups[0][0];
+  await h.drop([h.fileFor(item)]);
+  assert.equal(h.position(),'1 / 3');assert.match(h.title(),new RegExp(h.pids[0]+' .*长图预览'));
+  assert.equal(h.imgs()[0].src,item.fileURL);assert.equal(h.get('locate-panel').hidden,false);
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.get('browse-next').disabled,false);
+  assert.equal(h.get('zoom-value').textContent,'145%');assert.deepEqual(h.state.itemReads,[item.id]);
+  assert.deepEqual(h.state.queries,['PRODUCT1','PRODUCT0']);
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT0']);
+  await h.key('ArrowRight');await h.waitFor(()=>h.position()==='2 / 3','drop keyboard next');
+  assert.match(h.title(),new RegExp(h.pids[1]));
+});
+test('dropping one part loads the complete selected width family; dropping another category rebuilds scope',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  await h.drop([h.fileFor(h.itemGroups[1][1])]);
+  assert.equal(h.position(),'2 / 3');assert.deepEqual(h.imgs().map(x=>x.src),[h.itemGroups[1][2].fileURL,h.itemGroups[1][1].fileURL]);
+  await h.drop([h.fileFor(h.itemGroups[3][0])]);
+  assert.equal(h.position(),'1 / 1');assert.match(h.get('browse-scope').textContent,/其他类目/);
+  assert.equal(h.get('browse-prev').disabled,true);assert.equal(h.get('browse-next').disabled,true);
+  await h.get('eagle-locate').click();assert.deepEqual(h.state.opens,['PRODUCT3']);
+});
+test('modern Electron path API works without File.path; path provider disagreement fails closed',async()=>{
+  const h=navigationHarness({dropPaths:true,modernPaths:true});await h.ready();
+  const item=h.itemGroups[2][0],file=h.fileFor(item);
+  await h.drop([{name:file.name,size:file.size,modernPath:file.path}]);
+  assert.equal(h.position(),'3 / 3');assert.equal(h.get('locate-panel').hidden,false);
+  const calls=h.state.itemReads.length;
+  await h.drop([{...file,modernPath:'C:\\external\\'+file.name}]);
+  assert.equal(h.state.itemReads.length,calls);assert.equal(h.get('browse-nav').hidden,true);
+  assert.equal(h.get('locate-panel').hidden,true);assert.match(h.get('load-status').textContent,/离线预览/);
+});
+test('external same-name, temp copy, thumbnail, other library and absent path never bind an Eagle product',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const f=h.fileFor(h.itemGroups[0][0]);
+  for(const path of ['C:\\Users\\Demo\\'+f.name,'C:\\Temp\\'+f.name,f.path.replace(f.name,'thumbnail.jpg'),f.path.replace('eagle.library','different.library'),undefined]){
+    await h.drop([{...f,path}]);assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);
+    assert.match(h.imgs()[0].src,/^blob:/);
+  }
+  assert.equal(h.state.itemReads.length,0);assert.deepEqual(h.state.queries,['PRODUCT1']);
+});
+test('stale or wrong original path, deleted item and size mismatch are rejected after bounded direct lookup',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const item=h.itemGroups[0][0],file=h.fileFor(item),original=item.filePath;
+  item.filePath=original.replace('D:\\Fixture','C:\\elsewhere');
+  await h.drop([file]);assert.match(h.get('load-status').textContent,/身份校验未通过/);
+  item.filePath=original;item.isDeleted=true;await h.drop([file]);assert.equal(h.get('browse-nav').hidden,true);
+  item.isDeleted=false;await h.drop([{...file,size:999}]);assert.equal(h.get('locate-panel').hidden,true);
+  assert.deepEqual(h.state.queries,['PRODUCT1']);assert.equal(h.state.itemReads.length,3);
+});
+test('multi-file drops are all-or-nothing, matching one width family only',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  await h.drop([h.fileFor(h.itemGroups[1][1]),h.fileFor(h.itemGroups[1][2])]);
+  assert.equal(h.imgs().length,2);assert.equal(h.position(),'2 / 3');
+  for(const files of [[h.fileFor(h.itemGroups[0][0]),h.fileFor(h.itemGroups[2][0])],
+    [h.fileFor(h.itemGroups[1][0]),h.fileFor(h.itemGroups[1][1])],
+    [h.fileFor(h.itemGroups[0][0]),{name:'outside.jpg',path:'C:\\outside.jpg'}],
+    [h.fileFor(h.itemGroups[0][0]),h.fileFor(h.itemGroups[0][0])]]){
+    await h.drop(files);assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);
+    assert.equal(h.imgs().length,2);
+  }
+});
+test('dropped detail uses V1 mapping, including shared old name; ambiguous membership falls back',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();const item=h.sliceGroups[1][0];
+  item.name='Tmall-'+h.pids[0]+'-detail-007';
+  item.filePath=item.filePath.replace(/[^\\]+$/,item.name+'.'+item.ext);
+  item.fileURL='file:///'+item.filePath.replace(/\\/g,'/');
+  const f=h.fileFor(item);await h.drop([f]);
+  assert.equal(h.position(),'2 / 3');assert.equal(h.imgs().length,2);assert.equal(h.imgs()[0].src,h.imgs()[1].src);
+  assert.match(h.title(),/详情预览/);
+  item.folders.push(h.details[0].id);
+  await h.drop([f]);assert.match(h.get('load-status').textContent,/归属不存在或不唯一/);
+  assert.equal(h.get('browse-nav').hidden,true);
+});
+test('drop rechecks target membership and rendered family, rejecting missing or changed query result',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  const item=h.itemGroups[0][0],f=h.fileFor(item);
+  const get=h.api.item.get;h.api.item.get=async opts=>opts.folders?.[0]==='PRODUCT0'?[]:get(opts);
+  await h.drop([f]);assert.equal(h.get('browse-nav').hidden,true);assert.match(h.get('load-status').textContent,/离线预览/);
+});
+test('newer drop and library switch prevent stale asynchronous drop from restoring old controls',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();let release;
+  h.state.itemDelay=id=>id===h.itemGroups[0][0].id?new Promise(r=>{release=r}):Promise.resolve();
+  const pending=h.drop([h.fileFor(h.itemGroups[0][0])]);await h.waitFor(()=>!!release,'first drop read started');
+  assert.equal(h.get('locate-panel').hidden,true);
+  await h.drop([h.fileFor(h.itemGroups[2][0])]);assert.equal(h.position(),'3 / 3');
+  release();await pending;assert.equal(h.position(),'3 / 3');assert.match(h.title(),new RegExp(h.pids[2]));
+  release=null;const stale=h.drop([h.fileFor(h.itemGroups[0][0])]);await h.waitFor(()=>!!release,'second read started');
+  h.state.libraryPath='D:\\Other.library';h.state.libraryChanged();release();await stale;
+  assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.get('locate-panel').hidden,true);assert.match(h.get('load-status').textContent,/素材库已切换/);
+});
+test('directory drop still reads only direct children, with no Eagle lookup',async()=>{
+  const h=navigationHarness({dropPaths:true});await h.ready();
+  let once=false;const f={name:'direct.jpg'},dir={isDirectory:true,name:'local',createReader(){return {readEntries(ok){if(once)ok([]);else{once=true;ok([{isFile:true,file(cb){cb(f)}},{isDirectory:true}])}}}}};
+  await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir}]);
+  assert.equal(h.imgs().length,1);assert.match(h.imgs()[0].src,/direct.jpg$/);
+  assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.state.itemReads.length,0);
 });
