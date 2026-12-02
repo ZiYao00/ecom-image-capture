@@ -41,9 +41,9 @@ if(chromeMode==='shared'||chromeMode==='project'){
     const value=await response.json();
     if(!value.webSocketDebuggerUrl)throw Error('CDP websocket endpoint missing');
     cdp={status:'passed',browser:value.Browser||'unknown'};
-  }catch{
+  }catch(e){
     cdp=failed(chromeMode==='project'
-      ?'Project Chrome unavailable: run npm ci, then node scripts/browser.mjs start'
+      ?'Project Chrome unavailable: '+String(e.message||e)+'; run node scripts/browser.mjs status'
       :'Legacy shared Chrome Agent unavailable: verify chromeAgentSettings');
   }
 }

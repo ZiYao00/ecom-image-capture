@@ -52,13 +52,13 @@ CLI JSON 状态：`ready`（依赖就绪）、`needs_action`（缺少插件/浏�
 从 GitHub 下载源码 ZIP 并解压，使用 Windows PowerShell 或终端进入目录：
 
 ```powershell
-cd C:\AI\ecom-image-capture  # 示例路径；可放在任意可写目录
+cd [workspace]\ecom-image-capture  # 示例路径；可放在任意可写目录
 npm ci                         # 安装固定版本 Chrome DevTools MCP
 node scripts/setup.mjs         # 创建本机配置、空商品索引、output/
 node scripts/browser.mjs start # 启动本项目专用 Chrome
 ```
 
-首次运行会建立独立 `runtime/chrome-profile/`；登录天猫后保持 Chrome 窗口开启。登录配置属于用户个人，不在 ZIP 和 Git 提交范围内。用户如果已有 Chrome，项目会使用现有 Chrome 程序，不会自动安装另一份 Chrome。
+新用户首次运行会建立独立 `%LOCALAPPDATA%\EcomImageCapture\chrome-profile\`；登录天猫后保持 Chrome 窗口开启。源码换目录或升级时复用相同用户数据，浏览器实例记录及启动锁在 Profile 内 `.ecom-browser/`。已有 `runtime/chrome-profile/` 时默认保持旧路径；想切换到外置目录，先正常关闭旧浏览器，再在本机 `config/local.json` 设置 `"chromeProfileDir": "local-app-data"`，启动并自行登录、验证后才退役旧资料。切换失败可关闭新浏览器，将该设置改回 `"legacy"`；不自动复制 Cookie 或删除 Profile。登录配置属于用户个人，不在 ZIP 和 Git 提交范围内。用户如果已有 Chrome，项目会使用现有 Chrome 程序，不会自动安装另一份 Chrome。
 
 在 Eagle 中安装并打开 **MCP Server** 插件，确保有打开的 Eagle 素材库。然后检查：
 
@@ -94,7 +94,7 @@ OCR 使用本项目 `requirements-ocr.txt`，环境位于 `runtime/ocr/.venv`，
 ## 四、故障排查
 
 - 报错 `Project Chrome DevTools MCP missing`：在项目目录执行 `npm ci`，检查网络与 `node_modules`。
-- 报错 `Project Chrome unavailable`：执行 `node scripts/browser.mjs status`，然后 `start`；如果端口占用，改本机配置 `chromeDebugPort`（默认 9222），不要占用其他 Chrome。
+- 报错 `Project Chrome unavailable`：执行 `node scripts/browser.mjs status`，然后 `start`；优先端口被其他程序占用时会在安全范围 9223–9250 内避让；实际端口以 `browser.mjs status` 为准。若显示 `profile_busy`、`unknown` 或启动锁存在，先正常关闭对应浏览器并检查占用者，禁止终止未知进程、连接无归属证明的 CDP 或盲目清理锁。若无空闲端口，设置本机 `chromeDebugPort`。
 - Eagle MCP 无法连接：检查 Eagle 已启动、插件已经启用、所需工具 `get_app_info`、`item_add`、`item_get` 可见。
 - 图片页面访问异常：保持完整原始 URL，在专用 Chrome 正常检查并登录；不自动绕过验证码/安全验证。
 - 任务中断：根据 `data/runs/stable-ID/receipt.json` 和 [恢复指南](RECOVERY.md) 接续，不删除回执来重新入库。

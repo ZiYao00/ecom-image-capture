@@ -9,8 +9,8 @@
 - 官方源码：https://github.com/ChromeDevTools/chrome-devtools-mcp
 - 本项目固定：`chrome-devtools-mcp@1.11.0`（此前 PC1 测试所用的版本）；升级须测试 `new_page`、`list_pages`、`evaluate_script` 等工具兼容性。
 - 安装：在项目根运行 `npm ci`。不允许每次采集调用 `npx ...@latest` 或用户复制其他项目的安装路径。
-- 默认浏览器模式：`chromeMode=project`。项目调用 `scripts/browser.mjs start` 启动电脑上已有的 Chrome，使用 `runtime/chrome-profile` 作为**本项目独立登录目录**，通过仅监听 `127.0.0.1:9222` 的 CDP 连接。用户自行完成网站登录。
-- 项目通过 `node_modules/chrome-devtools-mcp/package.json` 的 `bin` 字段定位 Chrome MCP；配置与命令均不应硬编码第三方工程路径。
+- 默认浏览器模式：`chromeMode=project`。项目调用 `scripts/browser.mjs start` 启动电脑上已有的 Chrome，使用 `%LOCALAPPDATA%\EcomImageCapture\chrome-profile` 作为**本项目独立登录目录**（新安装），通过仅监听本机回环的 CDP 连接，首选端口 9222。用户自行完成网站登录。已有项目内 Profile 默认保留，显式配置 `chromeProfileDir: "local-app-data"` 后使用外置目录；不自动搬运、复制或清理登录资料。
+- 项目通过 `node_modules/chrome-devtools-mcp/package.json` 的 `bin` 字段定位 Chrome MCP；配置与命令均不应硬编码第三方工程路径。项目浏览器每次启动及连接都以 Windows 进程真实 Profile 和回环监听 PID 核验实例；同 Profile 的不同版本共享 `.ecom-browser` 启动锁与实例记录。优先端口冲突时可自动避让，实际端口见 `browser.mjs status`。共享和授权连接模式不使用此启动器。
 - 备选 `chromeMode=autoConnect`：适用于已有 Chrome 144+，要求用户主动启用远程调试并在浏览器授权；**与项目独立 Profile 模式二选一**，不静默切换。
 - `chromeMode=shared`：仅保留给已存在的 PC1 自用环境作为兼容选项，不属于公共版首次安装流程。
 - 安全边界：Chrome CDP 仅监听回环地址；不共享、复制、上传用户的浏览器 Profile、Cookie、登录凭据。

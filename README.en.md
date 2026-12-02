@@ -29,7 +29,7 @@ The same entry point works for users and Agents:
 .\ecom.cmd list
 ```
 
-Log into Tmall using the newly opened, project-specific Chrome window. Install and enable **MCP Server** in Eagle's plugin manager, open your Eagle library, then run:
+Log into Tmall using the newly opened, project-specific Chrome window. New Windows installations use `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`, independent of the source directory. Existing `runtime/chrome-profile` directories remain in use by default; opt in to the external location with `chromeProfileDir: "local-app-data"` after closing the old browser. The application never copies credentials or automatically removes the old Profile. See [local configuration](config/README.md). Install and enable **MCP Server** in Eagle's plugin manager, open your Eagle library, then run:
 
 ```powershell
 .\ecom.cmd doctor

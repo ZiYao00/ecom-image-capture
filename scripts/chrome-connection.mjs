@@ -1,6 +1,7 @@
 // Chrome MCP adapter: portable project mode by default; legacy shared mode preserved.
 import {readFileSync,existsSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
+import {inspectProjectBrowser} from './browser-lifecycle.mjs';
 
 export function projectChromeMcpEntry(root,config={},env=process.env) {
   if(env.CHROME_MCP_ENTRY || config.chromeMcpEntry) {
@@ -24,14 +25,16 @@ export function projectChromePort(config={},env=process.env){
   if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid local Chrome debug port');
   return port;
 }
-export function chromeConnection(root,localConfig={},env=process.env){
+export function chromeConnection(root,localConfig={},env=process.env,options={}){
   const mode=env.CHROME_CONNECTION_MODE||localConfig.chromeMode||'project';
   const flags=['--no-usage-statistics','--no-performance-crux'];
   if(mode==='project'){
     const entry=projectChromeMcpEntry(root,localConfig,env);
-    const port=projectChromePort(localConfig,env);
-    const url='http://127.0.0.1:'+port;
-    return {mode,entry,args:[entry,'--browserUrl='+url,...flags],url};
+    const preferred=projectChromePort(localConfig,env);
+    const state=inspectProjectBrowser(root,localConfig,env,preferred,options);
+    if(state.status!=='owned_listener'||state.launchLocked)throw Error(state.reason||'Project Chrome unavailable or still starting: run node scripts/browser.mjs status, then start');
+    const url='http://127.0.0.1:'+state.port;
+    return {mode,entry,args:[entry,'--browserUrl='+url,...flags],url,profile:state.profile,port:state.port};
   }
   if(mode==='autoConnect'){
     const entry=projectChromeMcpEntry(root,localConfig,env);

@@ -18,6 +18,10 @@
 11. 回执不完整、页面访问异常、已有人工 HTML 或旧文件冲突时按 `docs/RECOVERY.md` 选择固定命令，不凭 Agent 猜测处理。只操作当前 Agent 创建并拥有的商品标签页。
 12. 项目内目录、配置、锁和历史回执各有所属；不直接修改外部 Chrome Profile 或 Eagle 素材库内部文件；经授权新增/分类 Eagle 素材只使用官方 API，保留原图。统一 setup 可在项目内部自动执行固定版本 `npm ci`，但**系统软件安装仅能在明确授权下通过 `-InstallSystemDependencies`**。不自动处理验证码、账号登录；未获各自明确授权不得执行 Git commit/push，不批量删除历史文件。
 
+## 浏览器生命周期
+
+- `project` 为公开版默认：新安装使用 `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`；存在旧 `runtime/chrome-profile` 时 `auto` 兼容旧目录。显式 `chromeProfileDir: "local-app-data"` 才切换旧用户；不自动迁移或清理登录资料。按真实 Profile 路径、Chrome 进程及回环端口归属核验连接，使用同 Profile 的 `.ecom-browser` 启动锁，禁止连接陌生 CDP 或杀死未知进程。`shared` / `autoConnect` 保持原有接入方式。不同源码版本可复用一个 Profile，但不能据此并行采集；真实端口以 `browser.mjs status` 为准。详见 `config/README.md`。
+
 ## 采集异常专项规则
 
 - 新页面扫描只排除浏览器已完成加载、实际 currentSrc 与选中 URL 一致且自然尺寸为 1x1 的详情占位资源，记录 scan.excludedOnePixelDetails；不得因 HTTP 404、0x0、懒加载或尺寸未知而随意排除实际详情图。已有失败回执的历史源位置不因新版扫描结果自动改变。

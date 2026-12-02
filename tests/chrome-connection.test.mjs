@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
-import {resolve,join} from 'node:path';
+import {resolve,join,dirname,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const testsRoot=resolve(fileURLToPath(new URL('..',import.meta.url)),'data','.capture-store-tests');
 mkdirSync(testsRoot,{recursive:true});
 import {chromeConnection,projectChromeMcpEntry,projectChromePort} from '../scripts/chrome-connection.mjs';
+import {browserPaths} from '../scripts/browser-lifecycle.mjs';
 
 const create=()=>{
  const root=mkdtempSync(join(testsRoot,'ecom-portable-chrome-'));
@@ -20,7 +21,10 @@ test('public project mode resolves its own Chrome MCP package, not sibling works
  const {root,entry}=create();
  try{
   const config={chromeMode:'project',chromeDebugPort:9333};
-  const link=chromeConnection(root,config,{});
+  const env={LOCALAPPDATA:join(dirname(root),basename(root)+'-appdata')};
+  const paths=browserPaths(root,config,env);
+  const snapshot=()=>({processes:[{pid:7,created:'2026-11-01T08:00:00Z',command:'chrome.exe "--user-data-dir='+paths.profile+'" --remote-debugging-port=9333'}],listeners:[{pid:7,port:9333,address:'127.0.0.1'}]});
+  const link=chromeConnection(root,config,env,{snapshot});
   assert.equal(link.mode,'project');
   assert.equal(link.entry,entry);
   assert.equal(link.url,'http://127.0.0.1:9333');
@@ -44,5 +48,19 @@ test('official autoConnect mode also uses project-local MCP entry',()=>{
   const link=chromeConnection(root,{chromeMode:'autoConnect'},{});
   assert.equal(link.entry,entry);
   assert.ok(link.args.includes('--autoConnect'));
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+test('shared mode preserves external settings and does not inspect project Profile',()=>{
+ const {root,entry}=create();
+ try{
+   const shared=join(root,'shared');mkdirSync(shared);
+   mkdirSync(join(shared,'config'));
+   const settings=join(shared,'config','settings.json');
+   writeFileSync(settings,JSON.stringify({host:'127.0.0.1',port:9444,chromeMcpEntryRelative:'../node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js'}));
+   const link=chromeConnection(root,{chromeMode:'shared',chromeAgentSettings:settings},{},{snapshot:()=>{throw Error('not called')}});
+   assert.equal(link.mode,'shared');
+   assert.equal(link.entry,entry);
+   assert.equal(link.url,'http://127.0.0.1:9444');
  }finally{rmSync(root,{recursive:true,force:true})}
 });

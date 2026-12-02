@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // One command surface for humans and Agents. JSON-only results; no implicit Eagle re-import.
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
-import {loopbackPortOccupied} from './browser-port.mjs';
+import {existsSync,readFileSync} from 'node:fs';
 import {parseBatchOptions} from './batch-core.mjs';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -69,7 +68,6 @@ async function setup(checkOnly=false){
  }
  const {steps,record}=init();
  const selectedMode=mode();
- let freshConfig=false;
  if(!checkOnly){
   if(selectedMode==='shared')steps.push({id:'npm_ci',status:'legacy_external_mode'});
   else if(!chromeInstalled()){
@@ -78,31 +76,15 @@ async function setup(checkOnly=false){
   }else steps.push({id:'npm_ci',status:'already_installed'});
   const local=node('setup.mjs');
   if(!record('local_setup',local)){emit({status:'failed',stage:'local_setup',steps,nextActions:[action('inspect_config','Inspect project config and registry; no files were overwritten')]},2);return}
-  freshConfig=local.output?.config==='created';
  }else{
   steps.push({id:'npm_ci',status:selectedMode==='shared'?'legacy_external_mode':chromeInstalled()?'already_installed':'missing'});
   const state=node('setup.mjs',['--check']);
   if(!record('local_setup_check',state)){emit({status:'failed',stage:'local_setup_check',steps},2);return}
  }
  if(selectedMode==='project'){
-  if(!checkOnly&&freshConfig){
-   const localFile=join(root,'config','local.json');
-   const current=JSON.parse(readFileSync(localFile,'utf8'));
-   const defaultPort=Number(current.chromeDebugPort||9222);
-   if((await loopbackPortOccupied(defaultPort)).occupied){
-    let selected=null;
-    for(let port=9223;port<=9250;port++){
-     if(!(await loopbackPortOccupied(port)).occupied){selected=port;break}
-    }
-    if(selected===null){emit({status:'needs_action',stage:'chrome_port',nextActions:[action('free_port','No free Chrome debug port in 9223..9250; configure chromeDebugPort')]},10);return}
-    current.chromeDebugPort=selected;
-    writeFileSync(localFile,JSON.stringify(current,null,2)+'\n','utf8');
-    steps.push({id:'chrome_port',status:'configured_fresh_only',port:selected});
-   }
-  }
-  const browser=node('browser.mjs',[checkOnly?'status':'start'],45000);
+  const browser=node('browser.mjs',[checkOnly?'status':'start'],60000);
   const browserState=browser.output?.status;
-  if(checkOnly)steps.push({id:'browser',status:browserState==='running'?'passed':browserState||'missing'});
+  if(checkOnly)steps.push({id:'browser',status:browserState==='running'?'passed':browserState||'missing',result:browser.output});
   else if(!record('browser',browser)){emit({status:'needs_action',stage:'browser',steps,nextActions:[chromeHint]},10);return}
  }else steps.push({id:'browser',status:'external_mode',mode:selectedMode});
  if(!chromeInstalled()&&selectedMode!=='shared'){
@@ -144,7 +126,7 @@ function capture(incoming,{scanOnly=false,resume=false,v3=false}={}){
   }catch{emit({status:'invalid_url',message:'Provide the complete original https://detail.tmall.com/item.htm URL'},2);return}
  }
  if(mode()==='project'){
-  const browser=node('browser.mjs',['start'],45000);
+  const browser=node('browser.mjs',['start'],60000);
   if(!browser.ok){emit({status:'needs_action',stage:'browser',reason:browser.error||browser.stdout,nextActions:[chromeHint]},10);return}
  }
  const verify=node('probe-mcp.mjs',scanOnly?['--chrome-only']:[],90000);
