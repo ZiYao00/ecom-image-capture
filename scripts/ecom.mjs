@@ -248,7 +248,7 @@ switch(command){
   else simple('captures.mjs',['list'],{operation:'list'});break;
  case 'help':
  default:emit({status:'help',usage:[
-  'ecom setup [--check]  - install local dependencies, initialize, start Chrome, check Eagle',
+  'ecom setup [--check]  - install local dependencies, initialize, start Chrome, check Eagle; --check does not install or start',
   'ecom doctor           - read-only environment diagnosis',
   'ecom capture "<full Tmall URL>" [outputRoot]',
    'ecom v3-index --check [count]|--build|--full - inspect / incremental refresh / full local Eagle SHA-256 index',
@@ -259,7 +259,7 @@ switch(command){
    'ecom industry-folders --check [ID] | --apply <ID>|--all | --rollback <ID> [--apply] - move/restore full Eagle product folders',
    'ecom industry --check [productId] - preview category classification without writes',
    'ecom industry --apply [productId] - persist product-level industry metadata only',
-   'ecom industry --sync-eagle [productId] - materialize tags and native smart-folder views',
+   'ecom industry --sync-eagle [productId] - sync verified long-image industry/subcategory tags; no smart-folder creation',
    'ecom industry --set <productId> <industryCode> <subcategoryCode> - manual-locked correction',
    'ecom industry --list [industryCode] - list stored classifications',
    'ecom capture-v3 "<full Tmall URL>" [outputRoot] - EXPERIMENTAL; disabled unless local config enables v3Experimental',

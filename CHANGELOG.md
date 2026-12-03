@@ -4,6 +4,8 @@ The project uses Semantic Versioning for public tags. Version labels describe **
 
 ## [Unreleased]
 
+- Standardize the public documentation: concise bilingual entry pages, standalone user guide, installation/upgrade/uninstall, local data ownership and configuration, focused Agent rules, and explicit release gates. Align CLI help with retired industry smart folders, clarify serial workflow and optional automatic long-image dependencies. No change to default capture engine, storage mode, dependencies, or version numbers. Earlier dated acceptance notes below are historical evidence, not current release approval.
+
 - Separate the managed Chrome Profile from the source tree for new Windows installations; preserve legacy Profiles until an explicit local opt-in. Use a per-Profile launch lock, OS process/loopback listener ownership, and safe preferred-port fallback across source versions. Keep `shared` and `autoConnect` compatible; no automatic credential migration or Profile cleanup.
 
 - V3.1 production-readiness candidate: shared bounded read-only Eagle retries with classified request failures, single-attempt mutations, SKU conflict/unknown checks, explicit batch `--engine v2|v3`, persisted cross-batch barriers, corrected nested time budgets, verified slot/postprocess recovery, and storage-mode-aware delivery checks. Default V2 and Node 20.19+ contract unchanged; V3 still requires Node 24+ and explicit opt-in.
@@ -18,7 +20,7 @@ The project uses Semantic Versioning for public tags. Version labels describe **
 - 统一新旧商品目录查找；新采集依据商品标题在创建 Eagle 目录前确定行业，未知分类进入「待分类」；人工改类联动整个商品目录，禁止重复 ID。单商品迁移及回退均有持久化预提交快照，旧日期合并工具不能展平新行业层级。
 
 - PC2 行业自动分类：已对 29 个商品登记分类（成人用品 19、3C 数码 8、服饰内衣 2）；独立分类字段保留旧淘宝 URL、手动锁定及现有采集状态。
-- Eagle 原生智能文件夹 + 增量标签：11 个完整商品的长图代表项已验证；18 个长图尚未完整验收的商品只保存业务分类。采集/verify-live 完成时自动联动，分类异常不影响采集交付。
+- 历史阶段（行业智能文件夹现已退役）：原生智能文件夹 + 增量标签：11 个完整商品的长图代表项已验证；18 个长图尚未完整验收的商品只保存业务分类。采集/verify-live 完成时自动联动，分类异常不影响采集交付。
 - 增加 ecom industry --check / --apply / --list / --set / --sync-eagle 查询及恢复入口；未重新导入、重命名或移动任何既有图片。
 
 - V3.1 experimental, **off by default**: Node 24 built-in SQLite SHA-256 index, browser-representation CDN prefetch, persistent event journal, Eagle library-wide lock, V2 Web API physical readback, byte-identical source reuse and single-intent path import behind `v3Experimental`. Existing `capture` remains V2.

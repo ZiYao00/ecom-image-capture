@@ -1,73 +1,61 @@
 # ecom-image-capture
 
-A Windows-first CLI for capturing Tmall product main/detail images with **Chrome DevTools MCP** and the **official Eagle MCP Server plugin**. It verifies original Eagle assets, supports optional local copies and offline HTML in `copy` mode, and stitches a verified 750px detail-long JPEG after a complete archive. OCR is optional.
+[中文 README](README.md) · [Windows setup](docs/INSTALL-WINDOWS.md) · [User guide (Chinese)](docs/USER-GUIDE.md)
+
+A Windows-first command-line tool for supported Tmall product pages. It uses an installed Google Chrome, project-local Chrome DevTools MCP, and the official Eagle MCP Server plugin to capture, archive, and verify main and detail images. It preserves original animation files, supports industry folders, serial batch capture, detail-long JPEGs, an Eagle preview plugin, and optional OCR.
+
+**Release status:** public beta candidate. The CLI version is in [package.json](package.json); the separate Eagle preview plugin version is in [manifest.json](eagle-plugin/manifest.json). Source branches and local packages are not formal GitHub Releases. Only supported HTTPS `detail.tmall.com/item.htm` URLs are accepted by the normal capture CLI.
 
 ## Requirements
 
-- Windows with Node.js 20.19+.
-- Google Chrome (desktop application).
-- Eagle 4.0 Build 12+ with its official **MCP Server** plugin enabled.
-- No CodexPro, external Chrome Agent, WorkBuddy or separate AI-Runtime project is required.
+- [Node.js](https://nodejs.org/) 20.19+; Node 22/24 are CI targets. Experimental V3 and the unified historical-recovery workflow require Node 24+.
+- [Google Chrome](https://www.google.com/chrome/) desktop application.
+- Eagle 4.0 Build 12+ and the official [MCP Server plugin](https://community-cn.eagle.cool/plugin/mcp-server), enabled in your own asset library.
+- Optional FFmpeg and FFprobe for automatic or manual long-image stitching; optional Python OCR for text extraction.
 
-## Install (one entry point)
+No author-specific workstation, shared browser service, external AI runtime, or CodexPro installation is required for the default project mode.
 
-Download the repository or a release ZIP. With Node.js already installed, the reliable Agent/user entrypoint is:
+## Install and capture
+
+Download the source ZIP or clone this repository to a writable local directory. Open PowerShell in the directory containing `package.json`:
 
 ```powershell
 node scripts/ecom.mjs setup
+.\ecom.cmd doctor
 ```
 
-You can also run `.\ecom.cmd setup`. Use `install.ps1 -CheckOnly` to detect missing Windows prerequisites; only run the opt-in `-InstallSystemDependencies` mode after approving changes to system software.
-
-For an Agent **explicitly authorized** to install missing system applications, use `-InstallSystemDependencies`. This invokes winget for missing Node.js, Chrome or Eagle only; installation may require Windows approval. The installer sets up project-local Chrome MCP, local configuration, a dedicated Chrome window and a read-only Eagle MCP check. It does not bypass login or install Eagle's plugin without authorization.
-
-The same entry point works for users and Agents:
+Setup installs the pinned project-local dependency when necessary, initializes missing local files without replacing existing config/records, launches managed Chrome, and checks Eagle MCP. Sign in to Tmall manually in the dedicated Chrome window and open the intended Eagle library. Follow any returned `nextActions`.
 
 ```powershell
-.\ecom.cmd doctor
-.\ecom.cmd capture "<complete original Tmall URL>"
+.\ecom.cmd capture "<complete original Tmall product URL>"
 .\ecom.cmd list
 ```
 
-Log into Tmall using the newly opened, project-specific Chrome window. New Windows installations use `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`, independent of the source directory. Existing `runtime/chrome-profile` directories remain in use by default; opt in to the external location with `chromeProfileDir: "local-app-data"` after closing the old browser. The application never copies credentials or automatically removes the old Profile. See [local configuration](config/README.md). Install and enable **MCP Server** in Eagle's plugin manager, open your Eagle library, then run:
+Replace the placeholder with the full original URL, including its parameters. A ready environment does not establish site login or successful capture.
+
+To scan without Eagle import use `scan`. A UTF-8 text file with one URL per line or a JSON array of URL strings can be checked with `batch "urls.txt" --check`, then executed serially using `--apply`. Never replay a failed or uncertain import.
+
+## Output and preview
+
+The default `storageMode: "copy"` archives verified originals in Eagle and copies local main/detail images plus an offline HTML preview into the selected output directory. Optional `"eagle"` mode avoids redundant local image copies and uses the Eagle preview plugin; `export` copies verified existing files when needed. Both retain local receipts, indexes and mappings.
 
 ```powershell
-.\ecom.cmd doctor
-.\ecom.cmd capture "<your full original Tmall product URL>"
+node scripts/build-eagle-plugin.mjs
 ```
 
-In default `copy` mode, a successful capture produces `output/<productId>/main/`, `output/<productId>/detail/` and `output/<productId>/detail/HTML.html`. In optional `storageMode: eagle` mode, Eagle retains the originals and its window plugin previews them directly; no redundant local image copies are created.
+Install the generated `release/Eagle-Detail-Preview-<version>.eagleplugin` through Eagle's supported installation interface. This is a different plugin from the official MCP Server. Select detail images/a detail folder or a stitched image, then open the preview. See [Eagle preview and archive guide](docs/EAGLE-ARCHIVE-PLUGIN.md). Long images are generated from verified Eagle sources with FFmpeg; JPEGs are static, original GIF/animated WebP assets remain intact.
 
-## Eagle industry folders and verified long images
+## Local data and upgrades
 
-The canonical Eagle layout is **`电商平台批量采集 / <industry> / <productId> / 主图 | 详情页`**. Industry is identified from the actual product title and stored per product in `data/captures.json`. Existing product folders are moved by changing their parent folder ID: item IDs, main/detail folder IDs and long-image associations are retained. Unknown or ambiguous product categories go under `待分类`. Native Eagle smart folders and tags remain optional secondary views.
+New managed Chrome installations use `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`, resolved for the current Windows user. Re-extracting newer source under a different folder can reuse that browser profile; website sessions may expire independently. Existing legacy project profiles are preserved by default. Explicit migration and custom paths are described in [local configuration](config/README.md).
 
-```powershell
-node scripts/ecom.mjs industry --check
-node scripts/ecom.mjs industry --list electronics
-node scripts/ecom.mjs industry-folders --check
-node scripts/ecom.mjs industry --set <productId> electronics powerbank
-```
+Source updates do not synchronize product history, Eagle item IDs, or libraries. Preserve `config/local.json`, `data/`, relevant `output/` and recovery evidence. Never share credentials or private runtime data. Follow [installation and update instructions](docs/INSTALL-WINDOWS.md) before replacing a source directory.
 
-Folder migration is an explicitly controlled operation (`industry-folders --apply <productId>`); it does not re-import files. PC2 has verified 29 product-folder moves and 11 complete products' long JPEGs. **This does not migrate another machine's Eagle library:** PC1 must reconcile its own archive and product registry before any local folder changes. See [pipeline rules](docs/PIPELINE-RULES.md) and [recovery](docs/RECOVERY.md).
+## Documentation
 
-The default `capture` command remains the V2 pipeline. V3.1 source-hash reuse is **experimental, disabled by default**, and requires Node.js 24+ plus an explicit per-machine configuration flag. Do not turn it on simply because its code is present in Git.
+- [User guide](docs/USER-GUIDE.md), [configuration](config/README.md), [MCP dependency contract](docs/MCP-DEPENDENCIES.md), [FFmpeg and OCR](docs/SHARED-RUNTIME.md)
+- [Industry classification](docs/INDUSTRY-CLASSIFICATION.md), [Eagle archive and preview](docs/EAGLE-ARCHIVE-PLUGIN.md)
+- [Agent instructions](AGENTS.md), [pipeline rules](docs/PIPELINE-RULES.md), [recovery](docs/RECOVERY.md)
+- [Contributing](CONTRIBUTING.md), [Git collaboration](docs/GIT-COLLABORATION.md), [release gates](docs/GITHUB-RELEASE.md), [changelog](CHANGELOG.md), [security](SECURITY.md)
 
-## Optional OCR
-
-```powershell
-node scripts/setup-ocr.mjs --install
-node scripts/ocr.mjs --product <productId>
-```
-
-The optional OCR runtime is created under the project's ignored `runtime/` folder.
-
-## Reliability and privacy
-
-Eagle MCP is the normal image importer. For a partially verified Eagle batch, direct image recovery must be explicitly requested and is limited to **10 images total per product**, after a read-only deduplication check. Use the original complete URL for browser navigation; preserve local image formats/GIFs.
-
-Browser profiles, credentials, capture records, runtime images and local configuration are excluded from the release ZIP and Git.
-
-**Documentation:** [中文使用说明](README.md) · [MCP setup](docs/MCP-DEPENDENCIES.md) · [Windows setup](docs/INSTALL-WINDOWS.md) · [Recovery](docs/RECOVERY.md).
-
-**Release status:** public beta candidate. A fresh-machine live Chrome → Eagle → HTML test is required before declaring the downloadable release stable.
+Normal capture remains V2. V3 and browser-response delivery are opt-in experimental features; a successful local test does not enable them by default. Do not change a real asset library or delete historical receipts to resolve an uncertain import.
