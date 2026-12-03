@@ -82,7 +82,7 @@ PC1 默认承担主仓评审和发布，但 PC2 也可在获明确授权后推�
 这些内容是**各机器的本机状态**，不是两个 Git 工作树之间可直接复制的代码：
 
 - `config/local.json`：每台电脑自己的路径与运行配置，不进 Git；
-- `runtime/`（Chrome Profile、日志、本机 Agent SOP、备份）、`data/`（商品索引与回执）、`output/`（图片）、`node_modules/` 和 `release/`：不随 `pull` 更新，不因切换分支而清理；
+- `runtime/`（旧 Chrome Profile、日志、本机 Agent SOP、备份）、`data/`（商品索引与回执）、`output/`（图片）、`node_modules/` 和 `release/`：不随 `pull` 更新，不因切换分支而清理；外置 `%LOCALAPPDATA%\EcomImageCapture` 同样是本机私有数据，不跨电脑同步、不进入 Git 或 ZIP；
 - Eagle 素材库及插件实际安装状态：单独维护、单独验证，不通过 Git 复制数据库；
 - 公开仓库只允许受控白名单内的源码、通用文档与测试文件；提交前执行公开文件审核。
 

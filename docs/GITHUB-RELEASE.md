@@ -1,37 +1,73 @@
-# GitHub 发行与正式版验收说明
+# GitHub 发行与正式版验收
 
-## 当前源码基线
+[返回首页](../README.md) · [部署指南](INSTALL-WINDOWS.md) · [Git 协作](GIT-COLLABORATION.md)
 
-- 仓库：`https://github.com/ZiYao00/ecom-image-capture`，分支 `main`。
-- 2026-11-19 已推送 Eagle 自动分类、直读拼接和 Eagle 预览插件 v0.1.1，提交 `e33611e`；此后以 GitHub 实际 HEAD 为准。
-- **GitHub main 有源码不等于已经发行正式 Release**。是否发布版本号/附件，必须另行通过当前版本的独立发行验收。
-- 源码 `package.json` 版本仍为 `0.2.0-beta.8`。在决定正式发布版本号前不得擅自标称 `v1.0.0`。
-- 不新建重复 GitHub 仓库，不把 PC1 配置、Eagle 素材库、历史截图、登录目录加入公开提交。
+## 1. 版本与发布边界
 
-## 源码与产物目录约定
+- 共享代码基线是 GitHub 仓库 main；具体状态以实际远端 SHA 为准。功能分支推送、PR 合并、GitHub Release 是不同事件。
+- CLI 版本以 [package.json](../package.json) 为准，当前 0.2.0-beta.8；独立 Eagle 手机预览插件版本以 [manifest.json](../eagle-plugin/manifest.json) 为准，当前 0.2.2。不要将插件版本当成 CLI 版本，也不自动升级版本号或发布标签。
+- 现有源码及本机构建包属于公开测试候选。完整发行门槛未通过时只称候选/RC，不宣称正式稳定版。使用 [CHANGELOG](../CHANGELOG.md) 记录变更，日期验收记录只证明当时所测版本及范围。
+- 默认 V2 采集、copy 存储、project 浏览器；V3 和浏览器响应交付仍需显式本机启用与受控验证。本次文档标准化不改变这些默认值。
 
-| 路径 | 角色 | 公开源码 ZIP |
-| --- | --- | --- |
-| `scripts/`、`tests/`、`docs/`、`eagle-plugin/` | 开发源码、测试、SOP、Eagle 插件源码 | 纳入白名单 |
-| `config/local.example.json` | 可复制配置模板 | 纳入 |
-| `config/local.json` | 每台电脑自己的路径、FFmpeg、Chrome 与 Eagle 配置 | 不纳入 |
-| `runtime/`、`node_modules/` | Chrome Profile、运行时和可重装依赖 | 不纳入 |
-| `data/`、`output/` | 采集索引、真实素材、回执、QA 与需要时的导出 | 不纳入 |
-| `release/` | 本机发行包及独立验收副本 | 不纳入源码 ZIP、Git 提交 |
+## 2. 公开文件与本机数据
 
-路径解析以项目根目录、Eagle MCP 提供的图片路径和本机配置为准；不得在公开源码中硬编码个人盘符。发行包在独立可写目录解压，不能要求用户安装到 `G:\GitHub` 或 `C:\AI`。
+| 路径 | 用途 | Git/公开源码 ZIP |
+|---|---|---|
+| scripts/、tests/、docs/、eagle-plugin/ 等 | 受控源码、测试、当前文档与插件源码 | 仅白名单文件 |
+| config/local.example.json | 默认配置模板 | 纳入 |
+| config/local.json | 本机模式、路径、Eagle/Chrome 设置 | 不纳入 |
+| `%LOCALAPPDATA%\EcomImageCapture` | 外置 Chrome 登录资料及实例状态 | 不纳入 |
+| runtime/、node_modules/ | 旧 Profile（若存在）、日志、恢复证据、可重建依赖 | 不纳入 |
+| data/、output/ | 真实登记、回执、映射、素材、交付及恢复证据 | 不纳入 |
+| Eagle 素材库 | 用户的实体资产与库信息 | 不纳入 |
+| release/ | 本地候选包和独立验收目录 | 不纳入源码 ZIP/Git |
 
-## 发行验收（必须逐项记录）
+`.gitignore` 和 `scripts/public-files.mjs` 共用受控发布原则，新增公开文档或脚本同时维护相关白名单。发布前运行 audit-public，并独立检查实际归档成员、内容与私有数据排除。安装及源码不得硬编码作者的用户名、个人盘符或外部项目路径。
 
-1. **源码状态**：Git 干净、无未预期修改；版本号、README 与 CHANGELOG 一致，Release 标签与源码 commit 对应。
-2. **公开白名单**：`node scripts/audit-public.mjs` PASS；公开包不含配置、密钥、登录 Profile、商品回执、用户文件。
-3. **功能测试**：`node --test tests/*.test.mjs`、`node scripts/capture.mjs --self-test` PASS；所有公共脚本 `node --check` PASS。
-4. **可独立构建的 Eagle 插件**：无需预存 `release/Eagle-Detail-Preview-*.eagleplugin`；从清洁源码运行 `node scripts/build-eagle-plugin.mjs` 后，确认文件格式、清单和版本与源码一致。
-5. **真正的 ZIP**：`node scripts/package.mjs --tag <版本标记>`，独立 ZIP 工具验证 CRC、文件清单和内容；**不得将 TAR 改名为 .zip**。
-6. **独立 Windows 解压**：在与仓库目录不同的干净路径解压 ZIP，`npm ci --ignore-scripts --no-audit --no-fund`、全量测试、parser 自测、`audit-public` 和 `setup --check` PASS。
-7. **跨设备**：PC2 或其他 Windows 电脑依据本机配置跑 `ecom doctor`，用真实新商品测试“浏览器扫描 → Eagle 实体回读 → 主图/详情分类 → 当前状态核对”；动态 WebP 和重复图案必须有明确恢复策略。
-8. **原生 GUI**：Eagle 插件在至少一台真实 Eagle 4.x 设备中使用“选详情文件夹”和“选单张详情图”两种入口完成实际加载、缩放与动图检查。浏览器 mock 不能代替原生插件窗口验收。
-9. **GitHub Actions**：实际检查最新提交对应的 Windows Node 22 / 24 作业结论；仅本机 PASS 不等于 CI PASS。
-10. **发布操作**：确认上述状态后，另行授权/决定 Git commit、push、Release 标签、正式版或 pre-release，以及附件 ZIP、插件包和 SHA-256。
+## 3. 发行包构建及独立验证
 
-**未达到必要门槛时，应标注 RC/预发行，不得称为正式稳定版。**
+在干净源码上执行：
+
+```powershell
+node --test tests/*.test.mjs
+node scripts/capture.mjs --self-test
+node scripts/audit-public.mjs
+node scripts/package.mjs --tag <版本标记>
+```
+
+版本标记替换为本次唯一标识；package 输出是真实 ZIP、文件数、路径、SHA-256。独立 ZIP 工具验证 CRC、成员清单及隐私排除。不要覆盖已有不明来源的候选包或用 TAR 改名为 ZIP。
+
+将 ZIP 解压到与开发源码不同的干净目录，执行固定依赖安装和独立验证：
+
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+node --test tests/*.test.mjs
+node scripts/capture.mjs --self-test
+node scripts/audit-public.mjs
+node scripts/setup.mjs --check
+node scripts/build-eagle-plugin.mjs
+```
+
+所有公开 JS 脚本执行 node --check；构建出的 .eagleplugin 应核对 ZIP 结构、manifest、HTML、logo 及版本。构建不等于原生 Eagle 安装。不要在同一活动库上并行跑多个工作目录的采集。
+
+## 4. 正式发行闸门（逐项记录）
+
+| 验收项 | 通过标准 |
+|---|---|
+| 源码 | 工作树干净；公开文件、文档命令/链接、版本说明与源码一致 |
+| 自动回归 | 完整 Node 测试、解析自测、公开审核、JS 语法检查通过；区分跳过与失败 |
+| 独立 ZIP | CRC、白名单、干净目录固定依赖安装、全量测试和 setup --check 通过 |
+| 插件构建 | 不依赖已有 release 文件，可重建对应 manifest 版本的插件包 |
+| 浏览器生命周期 | Windows 本机实例归属、首选端口冲突、关闭与重启、跨目录复用、旧 Profile 兼容 |
+| 跨设备与真实采集 | 在独立机器按安装指南，正常登录、真实新商品、实际 Eagle 实体/分类/映射/回执；按 copy/eagle 模式检查交付，验证长图及动态素材与重复情况 |
+| 原生插件窗口 | 真实 Eagle 4.x 中从目录、切片和长图加载，检查动图、缩放、上下页与定位；模拟浏览器不能替代 |
+| GitHub CI | 实际核验目标提交对应的 Windows Node 22/24 作业结果；当前工作流在 main/master push 或 PR 上触发，功能分支 push 本身不证明 CI 运行 |
+| 发行决策 | 确认以上状态、版本标签、源码 SHA、ZIP 和插件包 SHA-256；另行授权合并/Release |
+
+## 5. 历史候选验收与仍待事项
+
+浏览器生命周期整改的上一候选基线 75da46e（2026-12-02/03）：开发工作树 322/322 自动测试、153/153 公开文件审计；真实 Windows 端口 9222 冲突时避让 9223、复用正确实例、正常关闭后重启成功；独立 ZIP 安装及测试 318 通过、4 跳过、0 失败。2026-12-03 PC2 用户确认新外置浏览器登录，旧 Profile 退役后 Chrome/Eagle MCP 再次通过。上述仅为该基线与本机记录，不代替后续文档版本或正式发行测试。
+
+2026-12-03 文档标准化工作树本机全量回归 325/325、公开文件审计 155/155（包含文档链接、默认模板与 CLI 帮助一致性检查）。独立 ZIP、插件构建及最终提交的实际结果单独记录，不以本机测试替代。
+
+仍待单独完成：新 Profile 下真实商品端到端采集、PC1 shared 实际连接/独立机器验证、目标提交 CI、原生 Eagle 插件现场完整验收。未完成项不得标为通过；不因文档整改自动合并 main 或发布 Release。开发、安装验收与真实采集分别记录。

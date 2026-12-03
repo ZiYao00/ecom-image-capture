@@ -20,11 +20,11 @@ node scripts/ecom.mjs capture "<完整天猫URL>" "D:\素材"     # 用户指定
 3. `item_get` 可能存在索引延迟：只读等待、有限重查，不可直接重发 `item_add`。**PC1 实测 Eagle「重复添加提示」会在用户选择前让相同原图内容的新导入处于待处理状态；MCP 返回成功 ID 不等于实体落库**。对缺少 `.info` 实体的条目保留不完整与证据，先检查 Eagle 是否有待处理重复弹窗，优先在授权范围内复用已有原图，核验真实 item ID、目录与 SHA-256；GUI 弹窗控件识别需单独实测，不依赖固定坐标或默认点击；严禁脚本盲目重复提交、批量覆盖既有素材。
 4. **脚本直连只是例外补救**：必须已有 `partially_verified` 回执，先读 Eagle 查重，按产品任务累计最多 **10 张**，不得使 Eagle 未启动时变成主采集路径。使用独立命令显式执行；不得自动绕过 `item_add`。
 5. 禁止缺失图片、未加载详情、访问异常时提前提交 Eagle；要保留任务拥有的商品标签。不要代替浏览器解决登录/验证码/风控限制。
-6. 已有回执时禁止新建同一商品重复入库，按错误阶段选择恢复命令；同一商品独占锁，不同商品可并行。
+6. 已有回执时禁止新建同一商品重复入库，按错误阶段选择恢复命令；同一商品独占锁，核心工作流还受项目级 workflow/worker 互斥保护，批量串行执行。不同源码目录即使复用同一浏览器也不得并行采集；外部 Eagle GUI 不受该项目锁控制。
 7. 输出路径优先级：**命令显式路径 > `ECOM_OUTPUT_ROOT` > `config/local.json.outputRoot` > 项目 `output/`**。历史 `data/captures.json.outputDir` 固定不迁移、不可被新默认路径覆盖。
 8. 存储模式：默认 `storageMode: copy` 在 Eagle 归档后复制 `main/01.jpg`、`detail/01.gif` 等本地文件；可通过本机配置设置 `storageMode: eagle`，只保留 Eagle 原图与回执，**不再重复复制图片**。历史输出不会自动删除或迁移。
 9. `copy` 模式生成 `detail/HTML.html`，相对路径引用、离线打开、GIF 原生播放；`eagle` 模式改由 Eagle Window Plugin 的 `html3.html` 直接读取 `item.fileURL`，不生成本地图片目录或离线 HTML。拒绝覆盖人工定制 HTML，除非显式 `--force`。
-10. OCR 是本地共享 RapidOCR 的可选后处理，分开生成 `商品ID-主图文案.txt` 与 `商品ID-详情页文案.txt`；未经人工核对的文本不视为准确原文。
+10. OCR 是本地 RapidOCR 的可选后处理，可使用项目隔离环境或已配置的兼容运行时，分开生成 `商品ID-主图文案.txt` 与 `商品ID-详情页文案.txt`；未经人工核对的文本不视为准确原文。
 11. V2 新商品在 Eagle 完整归档后**自动拼接 750px 详情长图**并验证回存；既有商品通过 `ecom finish <商品ID>` 继续。Eagle-only 首选 `ecom stitch-eagle <商品ID> [宽度] [--date YYYY-MM-DD] [--check]`：读取 Eagle 物理原图 → 哈希与顺序校验 → FFmpeg 拼接 → 仅成品 JPG 回存商品根目录 → 复验尺寸、哈希和分类。无需提前复制整套源图；原 `ecom stitch` 是本地副本兼容入口。拼接失败不改变原始采集状态。
 12. 本地图片完整、Eagle 入库完整、Eagle 文件夹归档与后处理完成度分别报告。**本地补图不能伪装成 Eagle 已验证**。
 13. 每次商品采集后调用 `eagle-archive.mjs` 创建/复用 `电商平台批量采集/<行业>/<商品ID>/主图` 和 `详情页`，通过 `item_add_to_folders` **只为已验证 itemId 建立分类关联**，随后再次只读 `item_get` 核对。失败保持 `receipt.archive.status=partial/needs_read_only_review`，不重发 `item_add`。
@@ -77,13 +77,15 @@ node scripts/ecom.mjs capture "<完整天猫URL>" "D:\素材"     # 用户指定
 ## 批量采集与当前状态对账
 
 - `node scripts/ecom.mjs batch "链接清单.txt" --check [--engine v2|v3]`：UTF-8 每行完整 URL 或 JSON 字符串数组，最多 40 项；验证重复商品 ID、SKU、已有回执和跨批次未决任务，**只读**。不同或不明确 SKU 进入待检查，不合并到已有商品目录。V2 默认；V3 须本机显式启用且 Node 24+。
-- `node scripts/ecom.mjs batch "链接清单.txt" --apply [--engine v2|v3]`：串行调度，持久化输入 SHA、引擎与各商品意图；V3 每个正式商品和受控恢复前刷新索引。仅在子进程正常退出、回执/事件日志支持并且只读恢复预检通过时，允许一次逐位置恢复，不再运行原 capture。已完成同 SKU 商品也先现场验收。跨批次未决写入、活跃/未知商品锁、共享服务故障、未知退出和验收失败熔断；后续标记 `not_started_due_to_batch_halt`。多个未决任务时先独立安全恢复，不跳过障碍。读取重查仅限已知只读 API 的瞬态网络及 HTTP 错误，总预算内最多三次；Eagle 写入一律单次，保留请求操作、路由、阶段、超时与底层 cause。批次外层不再叠加固定一小时超时，子流程预算分别 600s/900s/240s/310s，宿主中断仍须检查持久化日志及实际进程。PC2 BB 两批 4 个新商品真实执行均完成：161 个位置、4 张长图；首个商品因 FFprobe 超时自动进入 postprocess_only，保持原图及原回执并成功补齐长图。两次遇到活跃批次锁时检查到同一批次正在执行，未重发；最终批次锁均正常释放。
+- `node scripts/ecom.mjs batch "链接清单.txt" --apply [--engine v2|v3]`：串行调度，持久化输入 SHA、引擎与各商品意图；V3 每个正式商品和受控恢复前刷新索引。仅在子进程正常退出、回执/事件日志支持并且只读恢复预检通过时，允许一次逐位置恢复，不再运行原 capture。已完成同 SKU 商品也先现场验收。跨批次未决写入、活跃/未知商品锁、共享服务故障、未知退出和验收失败熔断；后续标记 `not_started_due_to_batch_halt`。多个未决任务时先独立安全恢复，不跳过障碍。读取重查仅限已知只读 API 的瞬态网络及 HTTP 错误，总预算内最多三次；Eagle 写入一律单次，保留请求操作、路由、阶段、超时与底层 cause。批次外层不叠加固定一小时超时，子流程预算以 `scripts/batch-core.mjs` 的 `BATCH_BUDGETS` 为准（当前 capture/recovery/read/index 分别为 600s/2400s/240s/310s），宿主中断仍须检查持久化日志及实际进程。PC2 BB 两批 4 个新商品真实执行均完成：161 个位置、4 张长图；首个商品因 FFprobe 超时自动进入 postprocess_only，保持原图及原回执并成功补齐长图。两次遇到活跃批次锁时检查到同一批次正在执行，未重发；最终批次锁均正常释放。
 - 新商品页面导航后 Chrome 执行上下文临时失效时，仅在原商品标签页进行有限次数 `evaluate_script` 重查；不重新打开商品、不重复提交 Eagle。
 - `node scripts/ecom.mjs recover-duplicates <ID> --check|--apply`：**独立显式操作**，仅对 Eagle 部分验证且已有合规本地补图、数量不超过 10 的商品；核验 Eagle 全库完全相同的 SHA-256、旧提交 itemId 物理缺失、GIF 帧数/时序和像素后才可生成不同文件哈希的副本并单张回存。若提交结果不明确，保留独立日志停止，不自动重试。仅支持可证明无损处理的格式。
 - `node scripts/ecom.mjs verify-live <ID> --check|--apply`：重新验证 Eagle 原始素材与长图实体、尺寸和 SHA-256，并按原回执/登记的存储模式验收；copy 模式还须本地编号图片哈希和离线 HTML 一致。只有完整才更新本地 `captures.json` 的最新完成状态；**历史 receipt 不改写**。
 - `source-closeout AA|BB --check|--prepare` 分别只读检查/保存本机快照；`--apply <snapshotId>` 仅对快照中已独立验收的来源项增加目标关联并解除指定来源关联，记录逐项 intent/readback。目录名大小写不敏感且必须唯一，实际 ID 不变；未确认、未入快照或后续新增的项保留。禁止删除原文件或重复不明关联写入。PC2 BB 非空文件夹实测 4 个来源项已具备目标关联，解除来源关联后逐项核实原 ID、SHA-256、目标关联与商品交付，剩余 0 项。
 
-## 产物结构
+## 产物结构（copy 模式）
+
+`eagle` 模式不自动复制整套切片或生成依赖本地副本的 HTML。两种模式均保留登记及回执；升级及私有数据边界见 [安装指南](INSTALL-WINDOWS.md)。
 
 ```text
 <输出根目录>/商品ID/

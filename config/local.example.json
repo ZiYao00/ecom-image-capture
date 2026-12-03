@@ -1,5 +1,6 @@
 {
   "chromeMode": "project",
+  "chromeProfileDir": "auto",
   "chromeDebugPort": 9222,
   "browserResponseFallback": false,
   "eagleMcpUrl": "http://127.0.0.1:41596/mcp",

@@ -1,6 +1,6 @@
 # 可选共享 FFmpeg、FFprobe 与 OCR 运行时
 
-采集主流程仅要求 Windows、Node、Chrome MCP 与 Eagle MCP。图片 OCR 和详情长图拼接是可选能力。
+基本图片采集要求 Windows、Node、Chrome MCP 与 Eagle MCP。OCR 为按需能力；新商品完整归档后会尝试自动生成详情长图，自动和手动拼接都需要 FFmpeg/FFprobe。缺少可选依赖不阻断基本图片采集，后处理完成度须单独报告。
 
 ## 1. 不复制原图的 Eagle 直读拼接
 
@@ -27,7 +27,7 @@ Eagle 内置 FFmpeg 插件属于 Eagle 管理的依赖；不要通过直接覆�
 
 ## 3. OCR 可选运行时
 
-支持环境变量 `SHARED_PYTHON`、`ECOM_OCR_PYTHON` 及本机配置 `sharedPython`、`ocrPython`。不存在时按项目安装说明使用可选 OCR 安装流程，不使 OCR 依赖阻止正常图片采集。
+共享图像工具环境检查使用 `SHARED_PYTHON` > `sharedPython`；OCR 执行使用 `ECOM_OCR_PYTHON` > `ocrPython` > 项目 `runtime/ocr/.venv/Scripts/python.exe`（已有 shared 模式兼容旧路径）。二者不是同一配置。不存在时按 [安装指南](INSTALL-WINDOWS.md) 选择可选 OCR 安装流程，不使 OCR 依赖阻止正常图片采集。
 
 ## 4. 核验
 

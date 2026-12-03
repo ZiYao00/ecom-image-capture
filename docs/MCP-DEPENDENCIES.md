@@ -9,10 +9,10 @@
 - 官方源码：https://github.com/ChromeDevTools/chrome-devtools-mcp
 - 本项目固定：`chrome-devtools-mcp@1.11.0`（此前 PC1 测试所用的版本）；升级须测试 `new_page`、`list_pages`、`evaluate_script` 等工具兼容性。
 - 安装：在项目根运行 `npm ci`。不允许每次采集调用 `npx ...@latest` 或用户复制其他项目的安装路径。
-- 默认浏览器模式：`chromeMode=project`。项目调用 `scripts/browser.mjs start` 启动电脑上已有的 Chrome，使用 `runtime/chrome-profile` 作为**本项目独立登录目录**，通过仅监听 `127.0.0.1:9222` 的 CDP 连接。用户自行完成网站登录。
-- 项目通过 `node_modules/chrome-devtools-mcp/package.json` 的 `bin` 字段定位 Chrome MCP；配置与命令均不应硬编码第三方工程路径。
+- 默认浏览器模式：`chromeMode=project`。项目调用 `scripts/browser.mjs start` 启动电脑上已有的 Chrome，使用 `%LOCALAPPDATA%\EcomImageCapture\chrome-profile` 作为**本项目独立登录目录**（新安装），通过仅监听本机回环的 CDP 连接，首选端口 9222。用户自行完成网站登录。已有项目内 Profile 默认保留，显式配置 `chromeProfileDir: "local-app-data"` 后使用外置目录；不自动搬运、复制或清理登录资料。
+- 项目通过 `node_modules/chrome-devtools-mcp/package.json` 的 `bin` 字段定位 Chrome MCP；配置与命令均不应硬编码第三方工程路径。项目浏览器每次启动及连接都以 Windows 进程真实 Profile 和回环监听 PID 核验实例；同 Profile 的不同版本共享 `.ecom-browser` 启动锁与实例记录。优先端口冲突时可自动避让，实际端口见 `browser.mjs status`。共享和授权连接模式不使用此启动器。
 - 备选 `chromeMode=autoConnect`：适用于已有 Chrome 144+，要求用户主动启用远程调试并在浏览器授权；**与项目独立 Profile 模式二选一**，不静默切换。
-- `chromeMode=shared`：仅保留给已存在的 PC1 自用环境作为兼容选项，不属于公共版首次安装流程。
+- `chromeMode=shared`：保留给已存在兼容外部共享 Chrome Agent 的高级环境，读取 `chromeAgentSettings`（或默认兼容路径）；不属于公共版首次安装流程。外部服务的启动和维护由该环境负责。
 - 安全边界：Chrome CDP 仅监听回环地址；不共享、复制、上传用户的浏览器 Profile、Cookie、登录凭据。
 
 ## Eagle MCP（Eagle 内的官方插件）
@@ -27,9 +27,9 @@
 
 ## 可选后处理
 
-- **HTML**：只有 Node.js，本项目默认生成 `detail/HTML.html`。
+- **HTML**：只需要 Node.js；默认 `storageMode: copy` 生成 `detail/HTML.html`，`eagle` 模式不自动复制切片或生成依赖切片的本地 HTML。
 - **OCR**：项目自有隔离目录 `runtime/ocr/.venv` 和 `requirements-ocr.txt`；用户可主动运行 `node scripts/setup-ocr.mjs --install`。需要 Windows Python 3；不依赖外部 `AI-Runtime` 目录。现有 PC1 `shared` 模式仍允许临时使用旧的共享 OCR 环境。
-- **FFmpeg**：只用于明确请求长图拼接，属可选系统依赖；普通图片采集不需要。
+- **FFmpeg/FFprobe**：完整归档后的自动长图与显式长图命令都需要，属可选系统依赖；缺失不阻断基本图片采集，应分别报告长图结果。
 
 ## 推荐统一安装与验证（Agent 和普通用户）
 
@@ -52,7 +52,7 @@ node scripts/browser.mjs start
 # 在刚打开的专用 Chrome 中正常登录天猫
 # 打开 Eagle 并启动官方 MCP Server 插件
 node scripts/check-environment.mjs
-node scripts/capture.mjs "<用户提供的完整商品URL>"
+node scripts/ecom.mjs capture "<用户提供的完整商品URL>"
 ```
 
 完整 Windows 安装指南见 [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md)。**项目内聚**不等于将第三方应用的可执行文件复制进本仓库；这是因为两套桌面应用及其登录/素材库属于用户自己的安装与私有数据。

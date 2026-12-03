@@ -10,7 +10,7 @@ export const publicStatic = [
   'package.json','package-lock.json','requirements-ocr.txt',
   'html3.html','eagle-plugin/manifest.json','eagle-plugin/index.html','eagle-plugin/logo.png',
   'config/local.example.json','config/README.md',
-  'docs/PIPELINE-RULES.md','docs/INDUSTRY-CLASSIFICATION.md','docs/RECOVERY.md','docs/INSTALL-WINDOWS.md',
+  'docs/PIPELINE-RULES.md','docs/INDUSTRY-CLASSIFICATION.md','docs/RECOVERY.md','docs/INSTALL-WINDOWS.md','docs/USER-GUIDE.md',
   'docs/MCP-DEPENDENCIES.md','docs/GITHUB-RELEASE.md','docs/GIT-COLLABORATION.md',
   'docs/EAGLE-ARCHIVE-PLUGIN.md','docs/SHARED-RUNTIME.md'
 ];
@@ -22,7 +22,7 @@ export const publicScripts = [
  'package.mjs','probe-mcp.mjs','receipt-sync.mjs','reconcile-captures.mjs',
  'recover-direct.mjs','recover-known.mjs','recovery-core.mjs','setup.mjs',
  'stitch-core.mjs','stitch-detail.mjs','public-files.mjs','audit-public.mjs',
- 'browser-port.mjs','ecom.mjs','archive-product.mjs',
+ 'browser-port.mjs','browser-lifecycle.mjs','ecom.mjs','archive-product.mjs',
   'eagle-archive.mjs','storage-mode.mjs','build-eagle-plugin.mjs',
   'eagle-current.mjs','stitch-eagle-core.mjs','stitch-eagle.mjs',
    'eagle-migration-core.mjs','migrate-eagle-folders.mjs',

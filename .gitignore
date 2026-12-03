@@ -40,6 +40,7 @@
 !/docs/INDUSTRY-CLASSIFICATION.md
 !/docs/RECOVERY.md
 !/docs/INSTALL-WINDOWS.md
+!/docs/USER-GUIDE.md
 !/docs/MCP-DEPENDENCIES.md
 !/docs/GITHUB-RELEASE.md
 !/docs/GIT-COLLABORATION.md
@@ -49,6 +50,7 @@
 /scripts/*
 !/scripts/browser.mjs
 !/scripts/browser-port.mjs
+!/scripts/browser-lifecycle.mjs
 !/scripts/ecom.mjs
 !/scripts/capture.mjs
 !/scripts/capture-policy.mjs

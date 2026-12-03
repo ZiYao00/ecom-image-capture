@@ -5,7 +5,7 @@ This project runs Chrome DevTools MCP and Eagle MCP locally. Treat both services
 ## Safe defaults
 
 - Bind the Chrome remote-debugging endpoint to `127.0.0.1` only; never expose its port on the LAN or public Internet.
-- Use a project-specific Chrome profile. Never commit or share `runtime/`, browser cookies, credentials, `config/local.json` or Eagle's asset library.
+- Use a dedicated Chrome Profile (new managed installs: `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`). Never expose the loopback debugging endpoint or commit/share external or legacy Profile data, `runtime/`, browser cookies, credentials, `config/local.json`, `data/`, or Eagle's asset library.
 - Eagle official MCP plugin must be explicitly enabled by the user; its local URL is not a public API endpoint.
 - No auto-login, CAPTCHA bypass or automatic retries of uncertain `item_add` operations.
 - Direct image fallback is explicitly capped at 10 assets per product and only applies after Eagle verification and deduplication.
