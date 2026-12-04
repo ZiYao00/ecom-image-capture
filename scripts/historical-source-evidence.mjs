@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {classifyObservedSource} from './capture-policy.mjs';
 import {canonicalProductUrl} from './capture-store.mjs';
-import {buildLegacyRecoveryPlan} from './v3-recovery-core.mjs';
+import {buildLegacyRecoveryPlan,inspectPartialJournal} from './v3-recovery-core.mjs';
 import {createRecoverySourceFetcher} from './browser-response.mjs';
 import {eagleArchiveRpc,ensureEagleProductFolders,ECOM_ARCHIVE_ROOT} from './eagle-archive.mjs';
 import {holdWorkflowLock} from './workflow-lock.mjs';
@@ -98,6 +98,32 @@ export function assertPersistedMapExclusions(root,map){
   if(!evidence||evidence.exclusions.length!==exclusions.length||
     exclusions.some(s=>json(s.exclusion)!==json(evidence.exclusions.find(p=>key(p)===key(s)))))
     throw Error('Historical excluded map lacks matching durable source evidence');
+}
+// Batch terminality must derive from immutable source evidence and the actual
+// ledger/map, not merely matching proof objects in a mutable job snapshot.
+export function assertCompletedHistoricalJob(root,job,map){
+  if(!job||job.state!=='verified'||!map||map.productId!==job.productId||
+     map.status!=='complete'||!sameLibraryBinding(root,job.libraryPath,map.libraryPath))
+    throw Error('Historical job/map identity or completion mismatch');
+  const original=readFileSync(join(root,'data','runs','stable-'+job.productId,'receipt.json'));
+  const receipt=JSON.parse(original);
+  if(receipt.productId!==job.productId||receipt.images.length!==job.slots.length)
+    throw Error('Historical receipt/job identity mismatch');
+  const identity=canonicalProductUrl(job.url);
+  if(identity.productId!==job.productId||String(identity.skuId||'')!==String(receipt.skuId||''))
+    throw Error('Historical job/receipt SKU mismatch');
+  const evidence=loadHistoricalSourceEvidence(root,original,job.libraryPath);
+  if(!evidence?.exclusions.length)throw Error('Historical job lacks durable exclusion proof');
+  const plan={...buildLegacyRecoveryPlan(receipt,original),sourceEvidenceSha256:evidence.evidenceSha256,exclusions:evidence.exclusions};
+  inspectPartialJournal(root,job,receipt.images,job.libraryPath,identity.url,plan);
+  assertPersistedMapExclusions(root,map);
+  if(map.slots.length!==job.slots.length||!map.slots.every(s=>{
+    const j=job.slots.find(x=>x.category===s.category&&x.order===s.order);
+    return j&&s.name===j.name&&s.sourceUrl===j.url&&s.itemId===(j.itemId??null)&&
+      s.sha256===(j.sha256??null)&&JSON.stringify(s.exclusion??null)===JSON.stringify(j.exclusion??null)&&
+      (s.resolution==='excluded_noncontent'?j.state==='excluded_noncontent':j.state==='verified');
+  }))throw Error('Historical job/map slot proof mismatch');
+  return true;
 }
 async function main(){
   const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');

@@ -2,7 +2,13 @@
 
 The project uses Semantic Versioning for public tags. Version labels describe **publication readiness**, not guarantees that every Tmall page will be accessible.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-04 (local candidate)
+
+- Unified normal capture, batch and zero-write navigation recovery into one exact-byte SHA-256 engine; automatic library-bound index initialization and refresh, single-intent import, explicit verified reuse of original images and finished long images. Retired the V2 new-capture path, experimental switch and old prior-isolation option; preserve historical records and compatible recovery. Require Node 24+.
+- Preserve multiple logical positions with the same Eagle itemId, old names and associations; share long-image entities through persistent logical mapping. Mobile preview plugin 0.3.0 includes navigation and long-image mapping fixes. Bounded recovery, workflow locks and independent delivery verification are retained.
+- PC2 real isolated Eagle test: two synthetic products, 8 logical positions including long images, 4 physical entities, 4/4 second-product reuse, zero additional item/add calls for the second product. Production library restored to 3521 visible items; incremental index verified 3469 eligible image files, 0 unavailable. No new real Tmall product or PC1 end-to-end acceptance claimed for this candidate.
+
+## [Unreleased] (historical development notes before 0.3.0 consolidation)
 
 - Standardize the public documentation: concise bilingual entry pages, standalone user guide, installation/upgrade/uninstall, local data ownership and configuration, focused Agent rules, and explicit release gates. Align CLI help with retired industry smart folders, clarify serial workflow and optional automatic long-image dependencies. No change to default capture engine, storage mode, dependencies, or version numbers. Earlier dated acceptance notes below are historical evidence, not current release approval.
 

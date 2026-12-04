@@ -143,6 +143,34 @@ function stitchFixture({lost=false,missing=false,renderError=false,ghost=false}=
  return {args:{rpc,productId:pid,images:m.images,inspectFile,outputRoot,build,apply:true,wait:async()=>{}},
   writes:()=>writes,renders:()=>renders};
 }
+test('shared long image keeps the physical name and persists logical family with no repeated import',async()=>{
+ const m=mock(),outputRoot=mkdtempSync(join(tmpdir(),'ecom-shared-long-'));
+ let deliveries=0,mirrors=0;
+ const folder=m.roots[0].children[0];folder.description='Original user notes';
+ const inspectFile=async item=>item.id==='SHAREDLONG123'?{
+   filePath:item.filePath,bytes:readFileSync(item.filePath).length,
+   sha256:createHash('sha256').update(readFileSync(item.filePath)).digest('hex')}:m.inspectFile(item);
+ const rpc=async(name,args)=>{
+   if(name==='folder_update'){mirrors++;assert.equal(args.folders[0].id,'PROD');folder.description=args.folders[0].description;return [{success:true}]}
+   return m.rpc(name,args);
+ };
+ const args={rpc,productId:pid,images:m.images,inspectFile,outputRoot,apply:true,
+   build:({outputDir})=>{mkdirSync(outputDir,{recursive:true});const file=join(outputDir,'part.jpg');writeFileSync(file,'rendered bytes');return {status:'ok',width:750,height:1200,parts:[{file,width:750,height:1200}]}},
+   deliverPart:async({part,folderId,recordIntent})=>{
+     deliveries++;const row={id:'SHAREDLONG123',name:'Tmall-123456789012-detail-long-750w',width:750,height:1200,ext:'jpg',folders:['OLDPROD',folderId],filePath:part.file};
+     recordIntent({kind:'reuse',itemId:row.id,physicalName:row.name,priorFolders:['OLDPROD']});m.entries.PROD.push(row);
+     return {...row,sha256:part.sha256,size:part.bytes,reused:true};
+   }};
+ const result=await stitchEagleProduct(args);assert.equal(result.status,'complete');assert.equal(result.parts[0].reused,true);
+ assert.equal(result.parts[0].name,stitchPartName(pid,750,1,1));assert.match(folder.description,/^Original user notes/);
+ assert.match(folder.description,/ECOM-LONG-MAP-V1/);assert.equal(m.entries.PROD[0].name,'Tmall-123456789012-detail-long-750w');
+ const check=await stitchEagleProduct({...args,apply:false});assert.equal(check.status,'already_complete');
+ const mirroredOnly=await stitchEagleProduct({...args,outputRoot:mkdtempSync(join(tmpdir(),'ecom-shared-long-read-')),apply:false});
+ assert.equal(mirroredOnly.status,'already_complete');assert.equal(deliveries,1);assert.equal(mirrors,1);
+ m.entries.PROD[0].folders=['OLDPROD'];
+ const broken=await stitchEagleProduct({...args,apply:false});assert.equal(broken.status,'previous_attempt_no_retry');
+ assert.equal(deliveries,1);assert.equal(mirrors,1);
+});
 test('postprocess recovers a long-image lost acknowledgement by exact readback without reimport',async()=>{
  const f=stitchFixture({lost:true});
  await assert.rejects(()=>stitchEagleProduct(f.args),/lost response/);

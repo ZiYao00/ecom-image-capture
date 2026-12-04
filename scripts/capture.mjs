@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { chromeConnection } from './chrome-connection.mjs';
-import {createBrowserResponseScope,browserResponseConnection,collectBrowserResponses,prepareBrowserPathItem} from './browser-response.mjs';
+import {createBrowserResponseScope,browserResponseConnection,collectBrowserResponses} from './browser-response.mjs';
 import { reconcileEagleItems } from './eagle-reconcile.mjs';
 import {repairCopyState} from './recovery-core.mjs';
 import {captureSummary,updateProduct,readRegistry,acquireProductLock} from './capture-store.mjs';
@@ -18,16 +18,13 @@ import {generateDetailPreview} from './html-preview.mjs';
 import {archiveEagleProduct, ensureEagleProductFolders, ECOM_ARCHIVE_ROOT, eagleArchiveRpc} from './eagle-archive.mjs';
 import {storageModeFromConfig, eagleOnlyReceiptState} from './storage-mode.mjs';
 import {stitchEagleProduct} from './stitch-eagle-core.mjs';
-import {importEagleInBatches} from './eagle-batch.mjs';
-import {evaluateInNavigatedTab} from './chrome-navigation.mjs';
-import {sourceCandidates} from './eagle-source-index.mjs';
-import {resolveV2ReuseWithReadback,associateConfirmedReuse} from './eagle-reuse-resolution.mjs';
-import {prefetchOriginalRepresentation,preflightSourceMetadata} from './v3-prefetch.mjs';
-import {listFolderItems,findVisibleFolderMember,hashEagleFile,verifyEaglePhysicalFile,readCurrentEagleProduct} from './eagle-current.mjs';
+import {evaluateInNavigatedTab,canResumeDetachedNavigation} from './chrome-navigation.mjs';
+import {preflightSourceMetadata} from './v3-prefetch.mjs';
+import {hashEagleFile,verifyEaglePhysicalFile,readCurrentEagleProduct} from './eagle-current.mjs';
 import {makeMap,saveMap,compactMap} from './eagle-product-map.mjs';
 import {mirrorEagleMap} from './eagle-map-mirror.mjs';
 import {processV3ImportedImages,eagleV2GetById} from './v3-eagle-import.mjs';
-import {visibleEagleItemCount,syncV3StitchPartsToIndex,assertFingerprintInventory,refreshFingerprintIndex,listWebApiItems} from './v3-fingerprint.mjs';
+import {visibleEagleItemCount,syncV3StitchPartsToIndex,assertFingerprintInventory,refreshFingerprintIndex,listWebApiItems,openFingerprintDatabase} from './v3-fingerprint.mjs';
 import {createV3ReadbackRpc} from './v3-web-readback.mjs';
 import {syncIndustryAfterProductComplete} from './industry-eagle.mjs';
 import {classifyProductTitle,isConfidentClassification} from './industry-core.mjs';
@@ -145,6 +142,8 @@ if (args[0] === '--help' || args.length < 1) {
   console.log('node scripts/capture.mjs "<complete Tmall item URL>" ["<output root>"]');
   console.log('node scripts/capture.mjs --copy-only <itemId> ["<output root>"]');
   console.log('node scripts/capture.mjs --resume-existing <itemId> ["<output root>"]');
+  console.log('node scripts/capture.mjs --resume-detached-navigation "<complete original Tmall item URL>" # one-time zero-write recovery; legacy alias uses unified engine');
+  console.log('node scripts/capture.mjs --resume-detached-navigation-v3 "<complete original Tmall item URL>" # one-time zero-write recovery (unified engine)');
   console.log('node scripts/capture.mjs --dry-run "<complete Tmall item URL>" # scan and metadata preflight only; no Eagle or receipt writes');
   console.log('node scripts/capture.mjs --dry-run-browser-responses "<complete Tmall item URL>" # staged response proof only; no Eagle or receipt writes');
   console.log('node scripts/capture.mjs --self-test');
@@ -177,27 +176,31 @@ if (args[0] === '--copy-only') {
 const responseCheck = args[0] === '--dry-run-browser-responses';
 const dryRun = args[0] === '--dry-run'||responseCheck;
 const resumeExisting = args[0] === '--resume-existing';
-const v3Capture = args[0] === '--v3';
-if(v3Capture&&config.v3Experimental!==true)
-  throw Error('V3.1 experimental capture is disabled by default; set v3Experimental=true only for an authorized trial');
+const resumeDetached = ['--resume-detached-navigation','--resume-detached-navigation-v3'].includes(args[0]);
+// One engine for all original-image writes. Old flags and the on-disk
+// captureVersion marker are compatibility identifiers, not an engine switch.
+const explicitV3 = args[0]==='--v3';
+const v3Capture = !dryRun;
+if(!dryRun&&Number(process.versions.node.split('.')[0])<24)
+  throw Error('Node >=24 required for the unified capture engine');
 if (resumeExisting && !/^[0-9]{8,16}$/.test(args[1] || ''))
   throw Error('Resume requires a product ID');
-if((dryRun&&args.length!==2)||(resumeExisting&&args.length>3)||(v3Capture&&(args.length<2||args.length>3))||(!dryRun&&!resumeExisting&&!v3Capture&&args.length>2))
+if(((dryRun||resumeDetached)&&args.length!==2)||(resumeExisting&&args.length>3)||(explicitV3&&(args.length<2||args.length>3))||(!dryRun&&!resumeExisting&&!resumeDetached&&!explicitV3&&args.length>2))
   throw Error('Unexpected arguments; use --help');
-const url = new URL(resumeExisting ? 'https://detail.tmall.com/item.htm?id=' + args[1] : ((dryRun||v3Capture) ? args[1] : args[0]));
+const url = new URL(resumeExisting ? 'https://detail.tmall.com/item.htm?id=' + args[1] : ((dryRun||explicitV3||resumeDetached) ? args[1] : args[0]));
 const productId = url.searchParams.get('id');
 if (url.protocol !== 'https:' || url.hostname !== 'detail.tmall.com' ||
     url.pathname !== '/item.htm' || !/^[0-9]{8,16}$/.test(productId || ''))
   throw Error('Only a valid detail.tmall.com/item.htm product URL is accepted');
 if(!dryRun){holdWorkflowLock(root);assertIndustryMigrationNotActive(root);acquireProductLock(root,productId);}
 const indexedBefore=readRegistry(root).products[productId];
-const explicitRoot=resumeExisting?(args[2]||(indexedBefore?.outputDir?dirname(indexedBefore.outputDir):null)):(v3Capture?args[2]:args[1]);
+const explicitRoot=resumeDetached?(indexedBefore?.outputDir?dirname(indexedBefore.outputDir):null):resumeExisting?(args[2]||(indexedBefore?.outputDir?dirname(indexedBefore.outputDir):null)):(explicitV3?args[2]:args[1]);
 const destRoot=dryRun?null:resolveOutputRoot(root,explicitRoot,config.outputRoot);
 if(!dryRun && indexedBefore?.status==='success')throw Error('Already completed in captures.json; do not duplicate Eagle import');
 if(!dryRun&&indexedBefore?.outputDir&&resolve(indexedBefore.outputDir)!==resolve(destRoot,productId))
   throw Error('Existing registry output directory differs from requested output');
 const baseChromeLink = chromeConnection(root, config);
-const browserResponseEnabled=!v3Capture&&(responseCheck||config.browserResponseFallback===true);
+const browserResponseEnabled=dryRun&&responseCheck;
 if(browserResponseEnabled&&baseChromeLink.mode!=='project')throw Error('Browser response trial requires dedicated project Chrome');
 const responseScope=browserResponseEnabled?createBrowserResponseScope(root,productId):null;
 const chromeLink=responseScope?browserResponseConnection(root,baseChromeLink,responseScope):baseChromeLink;
@@ -205,23 +208,78 @@ const eagleUrl = process.env.EAGLE_MCP_URL || config.eagleMcpUrl;
 if (!dryRun && !eagleUrl) throw Error('Eagle MCP URL missing');
 const dir = join(root, 'data', 'runs', 'stable-' + productId);
 const receiptPath = join(dir, 'receipt.json');
-let previous = null;
+let previous = null, navigationResume = null, navigationContext = null;
+if(!dryRun){
+  const currentApp=await eagleArchiveRpc(eagleUrl,'get_app_info',{});
+  if(!currentApp?.libraryPath)throw Error('No active Eagle library for capture');
+  const libraryPath=resolve(currentApp.libraryPath).toLowerCase();
+  if(process.env.ECOM_BATCH_LIBRARY&&resolve(process.env.ECOM_BATCH_LIBRARY).toLowerCase()!==libraryPath)
+    throw Error('Batch Eagle library identity changed before navigation');
+  navigationContext={engine:v3Capture?'v3':'v2',browserMode:baseChromeLink.mode,browserEndpoint:baseChromeLink.url??null,
+    profile:baseChromeLink.profile??null,inputSha256:createHash('sha256').update(args[resumeDetached||explicitV3?1:0]).digest('hex'),libraryPath};
+}
+if(resumeDetached){
+  if(!['project','shared'].includes(baseChromeLink.mode)||!existsSync(receiptPath))throw Error('Detached recovery requires an existing receipt and identified Chrome connection');
+  const bytes=readFileSync(receiptPath),old=JSON.parse(bytes);
+  const priorEngine=old.captureVersion==='v3.1-experimental'?'v3':'v2';
+  if(!canResumeDetachedNavigation(old,indexedBefore,{productId,skuId:url.searchParams.get('skuId'),engine:priorEngine},
+    {binding:{...navigationContext,engine:priorEngine},allowLegacy:!process.env.ECOM_WORKFLOW_LEASE}))
+    throw Error('Detached recovery blocked: prior zero-write navigation proof is incomplete');
+  if(!indexedBefore?.outputDir||old.storageMode!==storageModeFromConfig(config)||old.autoStitchEnabled!==(config.autoStitch!==false))
+    throw Error('Detached recovery blocked: storage or postprocess configuration changed');
+  const backup=join(dir,'receipt-before-detached-navigation.json');
+  if([backup,join(root,'data','product-maps',productId+'.json'),join(root,'data','v3-jobs',productId+'.json'),
+      join(root,'data','v3-jobs',productId+'.events.jsonl')].some(p=>existsSync(p)))
+    throw Error('Detached recovery blocked: prior recovery, map or V3 evidence exists');
+  const folders=await eagleArchiveRpc(eagleUrl,'folder_get',{getAllHierarchy:true,fullDetails:true});
+  const roots=Array.isArray(folders)?folders:folders?.folders;
+  if(!Array.isArray(roots))throw Error('Detached recovery blocked: cannot verify Eagle folder hierarchy');
+  const hasProduct=nodes=>nodes.some(f=>f?.name===productId||hasProduct(f?.children||[]));
+  if(hasProduct(roots))throw Error('Detached recovery blocked: an Eagle product folder already exists');
+  // Preserve the original bytes before beginning a single new navigation. A prior
+  // backup is a durable one-time guard even if this invocation is interrupted.
+  writeFileSync(backup,bytes,{flag:'wx'});
+  navigationResume={originalReceipt:backup,originalReceiptSha256:createHash('sha256').update(bytes).digest('hex'),
+    startedAt:new Date().toISOString(),reason:'zero_write_new_page_frame_detached'};
+}
 if (resumeExisting) {
   if (!existsSync(receiptPath)) throw Error('No existing failed run to resume');
-  previous = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  const original=readFileSync(receiptPath);
+  previous = JSON.parse(original.toString('utf8'));
   if (previous.productId !== productId || previous.phase !== 'incomplete_before_eagle' ||
-      previous.eagle !== 'not_called' || !previous.leftPageOpen)
-    throw Error('Resume blocked: Eagle may have been written, or failed page was not retained');
-} else if (!dryRun && existsSync(receiptPath)) {
-  throw Error('Existing stable-run receipt. Do not repeat Eagle import; inspect receipt or use --copy-only.');
+      previous.eagle !== 'not_called' || !previous.leftPageOpen ||
+      !Array.isArray(previous.images)||previous.images.length||previous.copied!==0||
+      previous.folderIds||previous.eagleBatches||previous.v3Job||previous.archive||previous.productMap||previous.postprocess||
+      previous.captureVersion&&previous.captureVersion!=='v3.1-experimental')
+    throw Error('Resume blocked: retained-page zero-write evidence incomplete');
+  if(previous.navigationContext&&['libraryPath','browserMode','browserEndpoint','profile'].some(k=>(previous.navigationContext[k]??null)!==(navigationContext[k]??null)))
+    throw Error('Resume blocked: browser or library binding changed');
+  if((indexedBefore?.skuId??null)!==(previous.skuId??null)||!indexedBefore?.outputDir||
+      previous.storageMode!==storageModeFromConfig(config)||previous.autoStitchEnabled!==(config.autoStitch!==false))
+    throw Error('Resume blocked: recorded SKU, output or delivery configuration changed');
+  const backup=join(dir,'receipt-before-retained-page-resume.json');
+  if([backup,join(root,'data','product-maps',productId+'.json'),join(root,'data','v3-jobs',productId+'.json'),join(root,'data','v3-jobs',productId+'.events.jsonl')].some(p=>existsSync(p)))
+    throw Error('Resume blocked: prior recovery, map or journal exists');
+  const folders=await eagleArchiveRpc(eagleUrl,'folder_get',{getAllHierarchy:true,fullDetails:true});
+  const roots=Array.isArray(folders)?folders:folders?.folders;
+  const hasProduct=nodes=>nodes.some(f=>f?.name===productId||hasProduct(f?.children||[]));
+  if(!Array.isArray(roots)||hasProduct(roots))throw Error('Resume blocked: existing or unknown Eagle product folder');
+  writeFileSync(backup,original,{flag:'wx'});
+  navigationContext.inputSha256=previous.navigationContext?.inputSha256||createHash('sha256').update(indexedBefore.url||url.href).digest('hex');
+  navigationResume={originalReceipt:backup,originalReceiptSha256:createHash('sha256').update(original).digest('hex'),startedAt:new Date().toISOString(),reason:'retained_page_zero_write'};
+} else if (!dryRun && !resumeDetached && [receiptPath,join(root,'data','product-maps',productId+'.json'),join(root,'data','v3-jobs',productId+'.json'),join(root,'data','v3-jobs',productId+'.events.jsonl')].some(p=>existsSync(p))) {
+  throw Error('Existing receipt, map or journal. Do not repeat Eagle import; inspect evidence or use --copy-only.');
 }
 if(!dryRun)mkdirSync(dir, { recursive:true });
 const skuId = resumeExisting ? previous.skuId : (url.searchParams.get('skuId') || null);
 const receipt = resumeExisting ? {
-  ...previous, skuId, phase:'resuming_existing_page', images:[],errors:[],copied:0
+  ...previous, skuId, phase:'resuming_existing_page', images:[],errors:[],copied:0,
+  captureVersion:'v3.1-experimental',navigationContext,navigationResume
 } : {
   productId, skuId, phase:'started', eagle:'not_called', images:[],
   ...(v3Capture?{captureVersion:'v3.1-experimental'}:{}),
+  ...(navigationResume?{navigationResume}:{}),
+  ...(navigationContext?{navigationContext}:{}),
   timings:{}, errors:[], copied:0
 };
 receipt.storageMode=receipt.storageMode||storageModeFromConfig(config);
@@ -472,6 +530,10 @@ try {
   if(page.accessAbnormal)throw Error('Tmall access abnormal; keep the product tab; use the complete original URL to inspect');
   if(page.host!=='detail.tmall.com' || page.login || page.captcha)
     throw Error('Unexpected domain, login prompt or captcha');
+   const observedUrl=new URL(page.url);
+   if(observedUrl.pathname!=='/item.htm'||observedUrl.searchParams.get('id')!==productId||
+      (skuId&&observedUrl.searchParams.get('skuId')&&observedUrl.searchParams.get('skuId')!==skuId))
+     throw Error('Observed product or explicit SKU does not match requested identity');
   const mains=unique(page.main,'main');
   const details=unique(page.detail,'detail');
   // Image counts vary per product. A page with unresolved detail images is NOT complete.
@@ -484,12 +546,13 @@ try {
   const proposed=[...mains,...details].map(x=>({category:x.category,order:x.order,url:x.url,
     name:'Tmall-'+productId+'-'+x.category+'-'+String(x.order).padStart(3,'0')}));
   receipt.selected={main:mains.length,detail:details.length};
-  if(!v3Capture){
+  {
     const observed=assessBrowserDeliverySelection(proposed,{main:page.main,detail:page.detail});
     receipt.scan.browserReadiness=observed;
     if(observed.status!=='browser_observed')
       throw Error('Main/detail images incomplete: selected browser observations unresolved='+observed.unresolved);
-    // No Eagle folder creation or item_add before metadata preflight.
+    // V3 validates original bytes during prefetch; the legacy diagnostic also checks HEAD.
+    if(!v3Capture){
     receipt.sourcePreflight=await preflightSourceMetadata(proposed);
     if(receipt.sourcePreflight.status==='local_unavailable'){
       if(!responseScope)
@@ -507,6 +570,7 @@ try {
     }else if(receipt.sourcePreflight.status!=='metadata_ready')
       throw Error('Source metadata preflight needs review: '+receipt.sourcePreflight.status);
     mark('sourceMetadataReady');
+    }
   }
   if(!dryRun&&process.env.ECOM_ISOLATED_BATCH_JOURNAL)await assertIsolatedSelection(root,process.env.ECOM_ISOLATED_BATCH_JOURNAL,productId,proposed);
   selection=[...mains,...details];
@@ -553,9 +617,20 @@ try {
   if(v3Capture){
     receipt.phase='v3_prefetch_and_import';
     const indexPath=join(root,'data','fingerprints','v3-eagle.sqlite');
-    if(!existsSync(indexPath))throw Error('V3 fingerprint index missing; run v3-index --build');
     const app=await eagleRpc('get_app_info',{},45000);
-    if(!app?.libraryPath)throw Error('Active Eagle library path missing');
+    if(!app?.libraryPath||resolve(app.libraryPath).toLowerCase()!==navigationContext.libraryPath)throw Error('Active Eagle library identity changed before import');
+    // Initialize/refresh before creating any Eagle folder or submitting any item.
+    // A cache bound to another library fails closed, never gets overwritten.
+    const index=await openFingerprintDatabase(indexPath,{libraryPath:app.libraryPath});
+    try{
+      receipt.fingerprintIndex=await refreshFingerprintIndex(index,app.libraryPath,{listItems:async()=>{
+        const active=await eagleRpc('get_app_info',{});
+        if(!active?.libraryPath||resolve(active.libraryPath).toLowerCase()!==navigationContext.libraryPath)
+          throw Error('Active Eagle library identity changed before index refresh');
+        return listWebApiItems();
+      }});
+    }finally{index.close()}
+    save();
     const folders=await ensureEagleProductFolders({
       rpc:(name,params)=>eagleRpc(name,params,45000),productId,
       rootName:config.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,
@@ -582,140 +657,7 @@ try {
     receipt.v3Job={status:imported.status,verified:imported.images.length};
     v3ReadbackRpc=createV3ReadbackRpc({eagleMcpUrl:eagleUrl,libraryPath:app.libraryPath});
     mark('eagleReadback');
-  }else{
-  receipt.phase='eagle_outcome_uncertain';
-  receipt.eagle='may_have_submitted';
-  mark('beforeEagleSubmit');
-  await updateProduct(root,captureSummary(receipt,{url:canonical,outputDir:resolve(destRoot,productId)}));
-  // Journal each small batch before calling Eagle's non-idempotent item_add.
-  receipt.eagleBatches=[];
-  const sourceIndex=sourceCandidates(root,{excludeProductId:productId});
-  const archiveRoot=config.eagleArchiveRootName||ECOM_ARCHIVE_ROOT;
-  const scopedRpc=(name,params)=>eagleRpc(name,params,45000);
-  const reuseApp=await scopedRpc('get_app_info',{});
-  if(!reuseApp?.libraryPath)throw Error('Active Eagle library path missing');
-  const webReuseRpc=createV3ReadbackRpc({eagleMcpUrl:eagleUrl,libraryPath:reuseApp.libraryPath});
-  const assertSameLibrary=async()=>{
-    const live=await scopedRpc('get_app_info',{});
-    if(!live?.libraryPath||resolve(live.libraryPath).toLowerCase()!==resolve(reuseApp.libraryPath).toLowerCase())
-      throw Error('Active Eagle library changed during capture');
-  };
-  const reuseHashBudget={remaining:10};
-  const folders=await ensureEagleProductFolders({rpc:scopedRpc,productId,
-    rootName:archiveRoot,industryCode:effectiveIndustryCode,apply:true});
-  if(!folders)throw Error('Cannot verify Eagle category folders before import');
-  receipt.folderIds=folders;save();
-  const planned=receipt.images.map(x=>({...x,website:canonical}));
-  const browserDigests=new Map([...browserProofs].map(([name,p])=>[name,p.sha256]));
-  // Independent visible folder snapshots, scoped to one batch and refreshed
-  // after reuse resolution. Avoid scanning the whole library per image.
-  const batchMemberSnapshots=new Map();let memberSnapshotBatch=null;
-  const batchFolderMembers=async(batchIndex,folderId,useWeb=false)=>{
-    if(memberSnapshotBatch!==batchIndex){batchMemberSnapshots.clear();memberSnapshotBatch=batchIndex;}
-    const key=batchIndex+':'+folderId+':'+useWeb;
-    if(!batchMemberSnapshots.has(key)){
-      await assertSameLibrary();
-      batchMemberSnapshots.set(key,await listFolderItems(useWeb?webReuseRpc:scopedRpc,folderId));
-    }
-    return batchMemberSnapshots.get(key);
-  };
-  const batchResult=await importEagleInBatches(planned,{
-    add:async items=>{
-      await assertSameLibrary();
-      const payload=items.map(item=>{
-        const proof=browserProofs.get(item.name);
-        return proof?prepareBrowserPathItem(item,proof,responseScope):item;
-      });
-      return eagleRpc('item_add',{items:payload},180000);
-    },
-    read:ids=>eagleRpc('item_get',{ids,fullDetails:true},60000),
-    exists:(path,record)=>{try{
-      return !!verifyEaglePhysicalFile({id:record?.itemId,name:record?.name,filePath:path});
-    }catch{return false}},
-    batchSize:8,folderIds:folders,
-    proveRecord:async (record,{batchIndex,folderId})=>{
-      // Require independently enumerated target membership, not just an
-      // acknowledged ID and a readable temporary file.
-      if(!folderId)throw Error('Missing target folder for Eagle confirmation');
-      let member=findVisibleFolderMember(await batchFolderMembers(batchIndex,folderId),record.itemId,folderId);
-      if(!member)member=findVisibleFolderMember(await batchFolderMembers(batchIndex,folderId,true),record.itemId,folderId);
-      if(!member||member.name!==(record.eagleName||record.name)||member.width!==record.savedWidth||member.height!==record.savedHeight)throw Error('Eagle target member not independently verified');
-      const proof=await hashEagleFile(member);
-      await assertSameLibrary();
-      if(resolve(proof.filePath).toLowerCase()!==resolve(record.filePath).toLowerCase())throw Error('Eagle member physical path changed');
-      if((record.sha256&&record.sha256!==proof.sha256)||
-          (browserDigests.has(record.name)&&browserDigests.get(record.name)!==proof.sha256))
-        throw Error('Previously proven asset digest changed');
-      return proof;
-    },
-    resolveReused:async ({group,submitted,records,unverified,batchIndex})=>{
-      if(!unverified.length){
-        for(const x of records.filter(x=>x.verified)){
-          const ids=sourceIndex.get(x.url)||[];
-          if(x.itemId&&!ids.includes(x.itemId))sourceIndex.set(x.url,[...ids,x.itemId]);
-        }
-        return {resolved:[],unresolved:[]};
-      }
-      await assertSameLibrary();
-      const resolved=await resolveV2ReuseWithReadback({missing:unverified,
-        knownSources:sourceIndex,folderIds:folders,inspect:hashEagleFile,knownDigests:browserDigests,
-        listMcp:id=>listFolderItems(scopedRpc,id),
-        listWeb:async id=>{await assertSameLibrary();return listFolderItems(webReuseRpc,id);},
-        budget:reuseHashBudget,
-        sourceDigest:async slot=>{
-          const data=await prefetchOriginalRepresentation(slot.url);
-          if(data.representation?.status==='representation_changed')throw Error('Unproven CDN representation');
-          return data.sha256;
-        }});
-      await assertSameLibrary();
-      const journalBatch=receipt.eagleBatches[batchIndex-1];
-      journalBatch.reuseReadback=resolved.trace;
-      journalBatch.reuseSourceHashes=resolved.sourceHashes;save();
-      if(resolved.webUsed)v3ReadbackRpc=webReuseRpc;
-      const hard=new Set(resolved.unresolved.filter(x=>
-        ['fallback_hash_mismatch','fallback_metadata_invalid','ambiguous_shared_items','source_hash_no_match'].includes(x.reason))
-        .map(x=>x.name));
-      const remaining=unverified.filter(x=>
-        resolved.unresolved.some(r=>r.name===x.name)&&!hard.has(x.name)&&!browserDigests.has(x.name));
-      const linked=remaining.length?await associateConfirmedReuse({
-        missing:remaining,submitted,knownSources:sourceIndex,folderIds:folders,
-        readByIds:ids=>eagleRpc('item_get',{ids,fullDetails:true},60000),
-        readFolder:async folderId=>{await assertSameLibrary();return listFolderItems(scopedRpc,folderId);},
-        inspect:hashEagleFile,
-        linkToFolder:(ids,folderIds)=>eagleRpc('item_add_to_folders',{ids,folders:folderIds},60000),
-        journal:async step=>{
-          const batch=receipt.eagleBatches[batchIndex-1];
-          batch.associations=[...(batch.associations||[]).filter(x=>x.name!==step.name),step];
-          save();
-        }
-      }):{resolved:[],unresolved:[]};
-      resolved.resolved.push(...linked.resolved);
-      resolved.unresolved=[...resolved.unresolved.filter(x=>
-        hard.has(x.name)||browserDigests.has(x.name)),...linked.unresolved];
-      for(const x of [...records.filter(x=>x.verified),...resolved.resolved]){
-        const known=sourceIndex.get(x.url)||[];
-        if(x.itemId&&!known.includes(x.itemId))sourceIndex.set(x.url,[...known,x.itemId]);
-      }
-      return resolved;
-    },
-    record:async (batch,completedRecords)=>{
-      const prior=receipt.eagleBatches[batch.index-1];
-      receipt.eagleBatches[batch.index-1]={...prior,...batch};
-      receipt.eagleReturnedItemIds=[...new Set(receipt.eagleBatches.flatMap(x=>x?.ids||[]))];
-      if(completedRecords?.length){
-        const byName=new Map(completedRecords.map(x=>[x.name,x]));
-        receipt.images=planned.map(x=>({...x,...byName.get(x.name)}));
-      }
-      save();
-    }
-  });
-  receipt.eagleReadbackAttempts=batchResult.readbackAttempts;
-  receipt.images=batchResult.records;
-  receipt.errors.push(...batchResult.issues);
-  mark('eagleReadback');
-  receipt.eagle=receipt.images.length===selection.length&&receipt.images.every(x=>x.verified)&&
-    !batchResult.issues.length?'verified':'partially_verified';
-  } // Legacy V2 import remains the default.
+  }
 }catch(e){
   receipt.errors.push('Eagle: '+String(e?.message||e));
   receipt.eagle='uncertain_no_retry';
@@ -823,7 +765,8 @@ if(receipt.autoStitchEnabled){
       receipt.postprocess={...receipt.postprocess,stitch:await stitchEagleProduct({
         rpc:(name,params)=>v3ReadbackRpc ? v3ReadbackRpc(name,params) : eagleArchiveRpc(eagleUrl,name,params,name==='item_add'?90000:45000),
         productId,images:receipt.images,rootName:receipt.archive.rootName,width:750,apply:true,
-        outputRoot:join(root,'data','stitch-eagle')
+        outputRoot:join(root,'data','stitch-eagle'),
+        ...(v3Capture?{fingerprints:{root,indexPath:join(root,'data','fingerprints','v3-eagle.sqlite'),libraryPath:navigationContext.libraryPath}}:{})
       })};
       if(v3Capture&&receipt.postprocess.stitch?.status==='complete'){
         try{
@@ -852,9 +795,9 @@ console.log(JSON.stringify({
      (!receipt.productMap||receipt.productMap.status==='complete'&&receipt.productMap.mirrorStatus==='complete')?'complete':'incomplete',productId,title:receipt.title,
   main:receipt.selected.main,detail:receipt.selected.detail,
   selected:selection.length,
-  submitted:v3Capture?(receipt.eagle==='verified'?receipt.images.filter(x=>x.resolution==='imported').length:null):
-    (receipt.eagleBatches||[]).filter(b=>['acknowledged','partial','verified'].includes(b.status)).reduce((n,b)=>n+b.count,0),
-  submissionIntents:v3Capture?null:(receipt.eagleBatches||[]).reduce((n,b)=>n+b.count,0),
+  submitted:receipt.eagle==='verified'?receipt.images.filter(x=>x.resolution==='imported').length:null,
+  reused:receipt.eagle==='verified'?receipt.images.filter(x=>x.resolution==='reused').length:null,
+  submissionIntents:null,
   verified:receipt.images.filter(x=>x.verified).length,
   copied:copies.copied,destination:copies.destination,totalMs:ms(),
   eagleReadbackAttempts:receipt.eagleReadbackAttempts||0,

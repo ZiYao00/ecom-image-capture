@@ -5,9 +5,9 @@
 ## 1. 版本与发布边界
 
 - 共享代码基线是 GitHub 仓库 main；具体状态以实际远端 SHA 为准。功能分支推送、PR 合并、GitHub Release 是不同事件。
-- CLI 版本以 [package.json](../package.json) 为准，当前 0.2.0-beta.8；独立 Eagle 手机预览插件版本以 [manifest.json](../eagle-plugin/manifest.json) 为准，当前 0.2.2。不要将插件版本当成 CLI 版本，也不自动升级版本号或发布标签。
+- CLI 版本以 [package.json](../package.json) 为准，当前本地候选 0.3.0（既有远端发行 0.2.0-beta.8 不变）；独立 Eagle 手机预览插件版本以 [manifest.json](../eagle-plugin/manifest.json) 为准，当前 0.3.0。不要将插件版本当成 CLI 版本，也不自动升级版本号或发布标签。
 - 现有源码及本机构建包属于公开测试候选。完整发行门槛未通过时只称候选/RC，不宣称正式稳定版。使用 [CHANGELOG](../CHANGELOG.md) 记录变更，日期验收记录只证明当时所测版本及范围。
-- 默认 V2 采集、copy 存储、project 浏览器；V3 和浏览器响应交付仍需显式本机启用与受控验证。本次文档标准化不改变这些默认值。
+- 0.3.0 统一精确字节采集，Node 24+，保留 copy 存储和 project 浏览器默认配置；索引自动维护，旧实验开关不再切换引擎。浏览器响应仅保留显式只读诊断。此本地候选不等于远端正式 Release。
 
 ## 2. 公开文件与本机数据
 
@@ -61,7 +61,7 @@ node scripts/build-eagle-plugin.mjs
 | 浏览器生命周期 | Windows 本机实例归属、首选端口冲突、关闭与重启、跨目录复用、旧 Profile 兼容 |
 | 跨设备与真实采集 | 在独立机器按安装指南，正常登录、真实新商品、实际 Eagle 实体/分类/映射/回执；按 copy/eagle 模式检查交付，验证长图及动态素材与重复情况 |
 | 原生插件窗口 | 真实 Eagle 4.x 中从目录、切片和长图加载，检查动图、缩放、上下页与定位；模拟浏览器不能替代 |
-| GitHub CI | 实际核验目标提交对应的 Windows Node 22/24 作业结果；当前工作流在 main/master push 或 PR 上触发，功能分支 push 本身不证明 CI 运行 |
+| GitHub CI | 实际核验目标提交对应的 Windows Node 24 作业结果；当前工作流在 main/master push 或 PR 上触发，功能分支 push 本身不证明 CI 运行 |
 | 发行决策 | 确认以上状态、版本标签、源码 SHA、ZIP 和插件包 SHA-256；另行授权合并/Release |
 
 ## 5. 历史候选验收与仍待事项

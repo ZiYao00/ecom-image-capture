@@ -9,9 +9,9 @@ const id='123456789012',next='123456789013',finishedAt='2026-01-01T00:00:00.000Z
 const owners=[{port:41595,pid:101,name:'Eagle',startUtc,responding:true},{port:41596,pid:102,name:'Eagle',startUtc,responding:true}];
 const epoch={owners,processes:owners.map(({port,...row})=>row)};
 const held='https://img.alicdn.com/a.jpg';
-test('isolated batch option is explicit and V2 only; ordinary barrier remains',()=>{
+test('legacy isolation option is retired; ordinary barrier remains',()=>{
  assert.equal(parseBatchOptions(['urls.txt']).isolatePrior,undefined);
- assert.equal(parseBatchOptions(['urls.txt','--isolate-prior',id]).isolatePrior,id);
+ assert.throws(()=>parseBatchOptions(['urls.txt','--isolate-prior',id]),/retired/);
  assert.throws(()=>parseBatchOptions(['urls.txt','--isolate-prior',id,'--engine','v3']));
  assert.throws(()=>parseBatchOptions(['urls.txt','--isolate-prior',id,'--isolate-prior',next]));
  assert.deepEqual(collectBatchBarriers({journals:[{items:[{productId:id,status:'needs_read_only_recovery'}]}]}),[{productId:id,reason:'unresolved_prior_batch_attempt'}]);

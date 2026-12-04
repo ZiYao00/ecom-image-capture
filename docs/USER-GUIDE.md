@@ -45,7 +45,7 @@ browser start/status 仅适用于默认 project 模式；shared/autoConnect 按�
 .\ecom.cmd batch "urls.txt" --apply
 ```
 
-默认 V2 串行队列，每商品保留回执和状态。已完成同 SKU 商品先独立复核；旧失败回执、共享服务故障、未决写入或未知进程不能盲目继续。仅程序证明符合有限例外条件才允许其他商品继续。批次失败不等于所有商品均未写入；不重复提交不确定操作。见[采集契约](PIPELINE-RULES.md)与[恢复 SOP](RECOVERY.md)。
+统一精确去重引擎串行队列，每商品保留回执和状态。已完成同 SKU 商品先独立复核；旧失败回执、共享服务故障、未决写入或未知进程不能盲目继续。仅程序证明符合有限例外条件才允许其他商品继续。批次失败不等于所有商品均未写入；不重复提交不确定操作。见[采集契约](PIPELINE-RULES.md)与[恢复 SOP](RECOVERY.md)。
 
 ## 4. 查看结果和存储模式
 
@@ -176,18 +176,18 @@ node scripts/lock-health-cli.mjs status
 
 Node 24+ 可通过 `ecom recover --check <商品ID> "<原始完整URL>"` 进行统一历史恢复预检；首次旧 V2 部分任务须原 URL。预检可能更新本机指纹缓存，但不写 Eagle。仅证据通过并获授权才执行相应 --apply；已提交位置不可重发。不能仅凭缺图数、进程重启或超时推断旧请求未发生。详见[恢复 SOP](RECOVERY.md)。
 
-## 10. 高级及实验功能
+## 10. 高级及历史兼容功能
 
 | 功能 | 边界 |
 |---|---|
-| V2 | 默认采集入口 |
-| V3.1 | Node 24+、显式 v3Experimental: true；默认关闭 |
-| 浏览器响应交付 | browserResponseFallback 默认 false；严格证据和限定试验范围 |
+| 统一采集 | Node 24+；capture 与 batch 自动初始化/增量刷新索引，原图和长图按精确 SHA-256 复用，无须选择引擎 |
+| 历史回执兼容 | 旧 V2/V3 记录保留原身份，recover 按证据恢复；旧引擎不再用于新采集 |
+| 浏览器响应诊断 | 仅显式只读诊断；旧 browserResponseFallback 不再启用普通采集交付 |
 | 来源文件夹收尾 | AA/BB 快照式解除已核验来源关联，不删原图 |
 | 历史迁移、库重命名、映射和补图 | 维护用途；先查实体、回执、锁，不自动全库处理 |
 | shared / autoConnect | 高级连接方式，普通部署不需要 |
 
-全部参数见 ecom help；高级操作以[采集契约](PIPELINE-RULES.md)、[恢复 SOP](RECOVERY.md)和实际源码为准。历史 V3 成功试验不等于默认切换授权。
+全部参数见 ecom help；高级操作以[采集契约](PIPELINE-RULES.md)、[恢复 SOP](RECOVERY.md)和实际源码为准。旧 capture-v3 及 --engine v3 仅为兼容别名，--engine v2 与 --isolate-prior 已退役。
 
 ## 11. 更新与数据安全
 

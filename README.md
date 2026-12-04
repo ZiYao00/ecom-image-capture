@@ -12,17 +12,17 @@
 |---|---|
 | 商品采集 | 单商品、UTF-8 文本/JSON 链接清单的串行批量采集；保留原始 URL 和任务回执 |
 | Eagle 归档 | 自动建立行业、商品、主图/详情页目录；真实素材回读核验，支持已存在原图复用 |
-| 长图 | 完整归档后自动尝试生成 750px 宽详情 JPEG；需要 FFmpeg/FFprobe，原图和动图保留 |
+| 长图 | 完整归档后自动尝试生成 750px 宽详情 JPEG；原图、动图、长图均按精确字节复用，需要 FFmpeg/FFprobe |
 | 手机预览 | Eagle 插件查看详情切片/长图，缩放、同类目上一页/下一页、定位商品；本地 HTML 预览 |
 | 存储 | 默认 Eagle + 本地副本；可选 Eagle-only 模式，按需导出 |
 | 文案 | 可选本地 OCR，分别输出主图、详情文案 |
-| 恢复 | 已有回执按实际证据恢复，避免重复导入；V3.1 仍为默认关闭的实验链路 |
+| 恢复 | 统一精确字节 SHA-256 去重及安全恢复，保留历史回执 |
 
 ## 快速开始
 
 ### 1. 准备软件
 
-- [Node.js](https://nodejs.org/) 20.19+（建议使用支持的 22 或 24；V3 和统一历史恢复需要 24+）。
+- [Node.js](https://nodejs.org/) 24+（统一采集、指纹索引与历史恢复）。
 - [Google Chrome](https://www.google.com/chrome/) 桌面版。
 - Eagle 4.0 Build 12+ 和其官方 [MCP Server 插件](https://community-cn.eagle.cool/plugin/mcp-server)。打开自己的 Eagle 素材库并启动 MCP 服务。
 
@@ -78,7 +78,7 @@ Eagle 实体分类：
 | `.\ecom.cmd batch "urls.txt" --check` | 批量预检 |
 | `.\ecom.cmd list` | 查看本机采集登记 |
 
-使用预检通过的同一清单执行 `batch "urls.txt" --apply`。失败或已有回执时不要再次执行正式采集；先阅读[异常恢复指南](docs/RECOVERY.md)。
+0.3.0 起日常只有一套采集引擎，自动初始化与增量刷新当前库指纹索引，不需要选择版本或实验开关。使用预检通过的同一清单执行 `batch "urls.txt" --apply`。失败或已有回执时不要再次执行正式采集；先阅读[异常恢复指南](docs/RECOVERY.md)。
 
 ### Eagle 手机预览插件
 

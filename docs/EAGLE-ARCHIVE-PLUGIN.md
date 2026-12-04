@@ -67,7 +67,7 @@ node scripts/build-eagle-plugin.mjs
 - `eagle-plugin/manifest.json`
 - `eagle-plugin/index.html`
 - `eagle-plugin/logo.png`
-- `release/Eagle-Detail-Preview-0.2.2.eagleplugin`
+- `release/Eagle-Detail-Preview-<manifest.version>.eagleplugin`（当前开发候选为 0.3.0，旧版保留）
 
 **V0.1.2 的 PC1 Eagle 4.0 原生实测**：通过 Eagle「插件 → 开发者选项 → 导入本地项目」选择 `eagle-plugin` 文件夹注册，插件会出现于「开发」分类。已验证 3/3 张详情图片读取、原生弹窗、100%→150% 缩放。**仅复制文件到插件目录，在运行中的 Eagle 不一定完成注册**；或者用 Eagle 的安装/打包功能安装 `.eagleplugin`。仅开发测试时可将插件文件夹置于当前 Windows 用户 `%APPDATA%\\Eagle\\Plugins\\ECOMPREVIEW26`，需根据 Eagle 当前版本重新加载/重启后才可能出现在插件菜单。
 
@@ -99,6 +99,14 @@ PC2 使用真实库中同一行业的5个相邻商品，项目 Chrome 内模拟 
 - 识别成功复用 `commitEagleSource` 与现有商品加载、队列、定位机制：重建真实类目队列、保留缩放、归顶。请求 token、库身份与定位互斥保护旧响应，切库不恢复旧控件；新的加载/拖入可以替代尚未完成的识别。拖拽身份不能验证时，不显示翻页/定位；可手动选中 Eagle 原素材再点「从 Eagle 加载」。
 - 验证：新增10项拖拽自动测试；PC2 Chrome 使用实际磁盘文件 CDP 拖拽（5个 Eagle 长图、1个映射详情切片、1个外部同名文件）全部通过，另复验32次翻页、33次定位、27个实际切片解码。Plugin API 和 Electron 路径提供器为模拟，不能当作 Eagle 原生载荷的证据；当前 Eagle 原生窗口状态变化，未能稳定完成从素材网格拖入插件的操作。已安装 V0.2.2；原生拖拽仍待实际验证，若宿主仅提供临时副本或无路径，保留离线模式，不扩大权限。保留 V0.2.1 包及安装备份以便回退。
 - 官方依据：[Eagle Item API](https://developer.eagle.cool/plugin-api/api/item)、[Electron webUtils](https://www.electronjs.org/docs/latest/api/web-utils)、[Electron File.path 变更说明](https://www.electronjs.org/docs/latest/breaking-changes)。
+
+### V0.3.0 候选：简洁界面与可移动预览
+
+- 保留独立左侧控制面板、同类目翻页、商品定位、Eagle/本地加载、原有共享素材映射、60%–160% 缩放。界面使用统一浅灰画布、白色面板、蓝色强调；删除重复标题、常驻操作说明和正常状态的冗长文案，保留错误/异常反馈。
+- 鼠标或触控笔按住手机预览或画布拖动，横向移动手机、纵向浏览长图；触摸屏保留原生滚动，也可用手机上方拖动手柄。缩放及窗口尺寸变化按可用画布限制横向位置，超宽时可拖动横向滚动区域。拖动不修改文件或素材。
+- 「居中」仅恢复横向位置，不改变缩放或纵向浏览进度；「重置缩放」独立恢复 100%。同类目翻页仍归顶，保留缩放与横向位置。手柄聚焦时 ←/→ 微调横向位置、Home 居中，不触发商品翻页；其他普通方向键行为不变。
+- 700px Eagle 最小窗口保持双栏，更窄的普通浏览器采用单栏。保持普通文件拖入与画布内部拖动相互独立；取消、失焦、改变尺寸均结束当前拖动。预留滚动条宽度，防止长图载入时首次拖动跳位。
+- 构建、自动回归和独立 Chromium 实际指针拖动已通过；真实 Eagle 原生窗口安装、拖动、翻页及共享长图验收仍须单独执行。不得将浏览器模拟 Plugin API 当作原生验证。
 
 ## 5. 验收标准
 

@@ -26,7 +26,7 @@ function Get-Missing {
         try {
             $raw = & $script:nodeExe --version
             if ($raw -and "$raw" -match '^v?([0-9]+\.[0-9]+\.[0-9]+)') {
-                $nodeOkay = ([version]$Matches[1] -ge [version]'20.19.0')
+                $nodeOkay = ([version]$Matches[1] -ge [version]'24.0.0')
             }
             # A valid node.exe with suppressed --version output is not treated as absent.
             # The JS CLI will verify the running Node version before installing dependencies.
@@ -96,7 +96,7 @@ if ($InstallSystemDependencies -and -not $CheckOnly) {
     $env:Path = "$machinePath;$userPath;$env:Path"
     $checks = Get-Missing
 }
-if (-not $checks.node) { $next += 'Install Node.js >=20.19.0 (winget: OpenJS.NodeJS.LTS); reopen your terminal' }
+if (-not $checks.node) { $next += 'Install Node.js >=24.0.0 (winget: OpenJS.NodeJS.LTS); reopen your terminal' }
 if (-not $checks.chrome) { $next += 'Install Google Chrome or set chromeExecutablePath in config/local.json' }
 if (-not $checks.eagle) { $next += 'Install/start Eagle App and enable its official MCP Server plugin' }
 if ($next.Count -gt 0) {

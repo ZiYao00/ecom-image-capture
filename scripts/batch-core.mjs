@@ -1,6 +1,7 @@
 // Deterministic, side-effect-free input and preflight state for the serial batch runner.
 import {canonicalProductUrl} from './capture-store.mjs';
 import {isLocalSourceMetadataFailure} from './v3-prefetch.mjs';
+import {validateHistoricalExclusion} from './historical-source-evidence.mjs';
 export function parseBatchUrls(content,{maxItems=40}={}){
  if(typeof content!=='string'||content.length>250000)throw Error('Invalid or oversized batch file');
  const source=content.replace(/^\uFEFF/,'').trim();
@@ -44,26 +45,57 @@ export function classifyBatchProduct(entry,existing,receiptExists,receipt=null,j
 
 export function parseBatchOptions(args){
  if(!Array.isArray(args)||!args[0]||args[0].startsWith('--'))throw Error('Missing batch input file');
- let mode='--check',engine='v2',modeSeen=false,engineSeen=false,isolatePrior=null;
+ let mode='--check',engine='v3',modeSeen=false,engineSeen=false;
  for(let i=1;i<args.length;i++){
   const a=args[i];
   if(['--check','--apply'].includes(a)&&!modeSeen){mode=a;modeSeen=true;continue}
-  if(a==='--engine'&&!engineSeen&&['v2','v3'].includes(args[i+1])){engine=args[++i];engineSeen=true;continue}
-  if(a==='--isolate-prior'&&isolatePrior===null&&/^\d{8,16}$/.test(args[i+1]||'')){isolatePrior=args[++i];continue}
+  if(a==='--engine'&&!engineSeen&&args[i+1]==='v3'){i++;engineSeen=true;continue} // deprecated same-engine alias
+  if(a==='--engine'||a==='--isolate-prior')throw Error('Legacy batch engine/isolation retired; resolve prior writes with recover --check');
   throw Error('Invalid batch option: '+a);
  }
- if(isolatePrior&&engine!=='v2')throw Error('Prior isolation supports V2 only');
- return {file:args[0],mode,engine,...(isolatePrior?{isolatePrior}:{})};
+ return {file:args[0],mode,engine};
 }
-export const BATCH_BUDGETS=Object.freeze({capture:600000,recovery:2400000,read:240000,index:310000});
+export const BATCH_BUDGETS=Object.freeze({worker:1200000,capture:1400000,recovery:2400000,read:240000,index:310000});
+export function summarizeBatchStatus(journal,workflow,child,products={}){
+ if(!journal||!Array.isArray(journal.items)||!['running','partial','complete'].includes(journal.status))
+   throw Error('Invalid persisted batch status');
+ const ownerBound=Number.isInteger(journal.coordinatorPid)&&journal.coordinatorPid===workflow?.pid&&
+    !!journal.workflowStartedAt&&journal.workflowStartedAt===workflow?.startedAt;
+ const active=journal.status==='running'&&ownerBound&&workflow.status==='active';
+ const state=journal.status==='running'?(active?'running':workflow?.status==='active'?'active_owner_unconfirmed':'needs_read_only_review'):journal.status;
+ const items=journal.items.map(r=>({productId:r.productId,skuId:r.skuId,status:r.status,
+   registryComplete:isRegistryComplete(products[r.productId]),startedAt:r.startedAt,finishedAt:r.finishedAt,error:r.error}));
+ return {status:state,journalStatus:journal.status,ownerBound,engine:journal.engine,
+   inputSha256:journal.inputSha256,createdAt:journal.createdAt,completedAt:journal.completedAt,
+   itemCount:items.length,registryComplete:items.filter(x=>x.registryComplete).length,
+   journalComplete:items.filter(x=>['complete','skipped_existing_complete'].includes(x.status)).length,
+   workflowStatus:workflow?.status,childStatus:child?.status,halt:journal.halt??null,items,
+   noAutomaticRestart:true,registryCompletionIsNotLiveVerification:true};
+}
 // Only old persisted attempts/jobs can block a later batch; unrelated legacy
 // receipts are not globally reclassified by this queue.
-export function collectBatchBarriers({journals=[],jobs=[],products={}}={}){
+function isCompletedV3Slot(slot,job){
+ if(slot?.state==='verified')return true;
+ if(slot?.state!=='excluded_noncontent'||slot.submitIntentRecorded!==false||
+    slot.uncertain||slot.itemId||slot.sha256||slot.verified||slot.acknowledged)return false;
+ const proofs=job.recovery?.exclusions;
+ if(!Array.isArray(proofs))return false;
+ const matching=proofs.filter(p=>p?.category===slot.category&&p.order===slot.order);
+ if(matching.length!==1||JSON.stringify(matching[0])!==JSON.stringify(slot.exclusion))return false;
+ try{validateHistoricalExclusion(slot,slot.exclusion);return true}catch{return false}
+}
+export function collectBatchBarriers({journals=[],jobs=[],products={},verifyHistoricalJob=()=>false}={}){
  const out=new Map();
  const add=(id,reason)=>{if(!/^\d{8,16}$/.test(String(id)))throw Error('Invalid persisted batch product');if(!out.has(id))out.set(id,{productId:id,reason})};
  for(const job of jobs){
   if(!job||!Array.isArray(job.slots)||!job.slots.length)throw Error('Malformed persisted V3 job');
-  if(!isRegistryComplete(products[job.productId])||job.state!=='verified'||job.slots.some(x=>x.state!=='verified'))
+  const complete=isRegistryComplete(products[job.productId])&&job.state==='verified'&&
+      job.slots.some(x=>x?.state==='verified')&&job.slots.every(x=>isCompletedV3Slot(x,job));
+  let durable=complete;
+  if(complete&&job.slots.some(x=>x.state==='excluded_noncontent')){
+    try{durable=verifyHistoricalJob(job)===true}catch{durable=false}
+  }
+  if(!durable)
    add(job.productId,'unfinished_v3_job');
  }
  for(const journal of journals){
@@ -89,8 +121,8 @@ export function isV2StitchProbeTimeout(attempt){
    Array.isArray(r.eagleBatches)&&r.eagleBatches.length>0&&r.eagleBatches.every(b=>b.status==='verified')&&
    s?.status==='needs_read_only_review'&&/ffprobe(?:\.exe)? failed:.*ETIMEDOUT/i.test(s.error||''));
 }
-export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow,canRecover,
-  refreshIndex,verifyDelivery,canAutoRecover=()=>true,canFinishPostprocess=()=>false}){
+export function runBatchQueue({entries,engine='v3',classify,barriers,run,saveRow,canRecover=()=>false,
+  verifyDelivery,canAutoRecover=()=>true,canFinishPostprocess=()=>false,canResumeDetached=()=>false,allowLegacyRecovery=false}){
  const summary=[];
  let halt=null;
  const finish=(entry,status,extra={})=>{
@@ -117,22 +149,24 @@ export function runBatchQueue({entries,engine='v2',classify,barriers,run,saveRow
   }
   let attempt;
   if(state==='ready_for_new_capture'){
-   if(engine==='v3'){
-    const indexed=refreshIndex();
-    if(!indexed.ok){fail(entry,'needs_read_only_recovery',{error:indexed.error||'Index refresh blocked'});continue}
-   }
+   // The capture worker initializes/refreshes the bound index before any Eagle write.
+   // Avoid a redundant full inventory refresh in the parent coordinator.
    saveRow(entry,{status:'invoking_capture'});
    attempt=run('capture',entry);
-   if(!attempt.ok&&engine==='v2'&&isV2StitchProbeTimeout(attempt)&&canFinishPostprocess(entry)){
+    if(!attempt.ok&&attempt.code===2&&attempt.uncertainProcess===false&&canResumeDetached(entry,attempt)){
+      saveRow(entry,{status:'invoking_recovery',captureError:attempt.error,recoveryKind:'zero_write_detached_navigation'});
+      attempt=run('resume-detached',entry);
+    }
+   if(!attempt.ok&&isV2StitchProbeTimeout(attempt)&&canFinishPostprocess(entry)){
      saveRow(entry,{status:'invoking_finalize',captureError:'FFprobe timeout; verified original-image delivery, stitch-only recovery'});
      attempt=run('finish',entry);
-    }else if(!attempt.ok&&engine==='v3'&&canAutoRecover(attempt)&&canRecover(entry)){
+    }else if(!attempt.ok&&(engine==='v3'||allowLegacyRecovery)&&canAutoRecover(attempt)&&canRecover(entry)){
     // The recovery command itself must prove every submitted slot by readback.
     // One bounded recovery path, not a repeat of capture/item_add.
     saveRow(entry,{status:'invoking_recovery',captureError:attempt.error});
      attempt=run('recover',entry);
    }
-  }else if(state==='skipped_existing_needs_review'&&engine==='v3'&&canRecover(entry)){
+  }else if(state==='skipped_existing_needs_review'&&(engine==='v3'||allowLegacyRecovery)&&canRecover(entry)){
    saveRow(entry,{status:'invoking_recovery'});
    attempt=run('recover',entry);
   }else{

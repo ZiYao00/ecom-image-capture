@@ -1,6 +1,6 @@
 {
   "id": "ECOMPREVIEW26",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "platform": "win",
   "arch": "all",
   "name": "Ecom 详情页手机预览",
@@ -24,7 +24,7 @@
     "maximizable": true,
     "minimizable": true,
     "resizable": true,
-    "backgroundColor": "#e9edf3",
+    "backgroundColor": "#e9eaed",
     "multiple": false,
     "runAfterInstall": false
   }

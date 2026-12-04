@@ -12,6 +12,9 @@ import {holdWorkflowLock} from './workflow-lock.mjs';
 import {inspectLock} from './lock-health.mjs';
 import {eagleArchiveRpc} from './eagle-archive.mjs';
 import {inspectPriorHold} from './batch-isolation.mjs';
+import {loadMap} from './eagle-product-map.mjs';
+import {assertCompletedHistoricalJob} from './historical-source-evidence.mjs';
+import {canResumeDetachedNavigation} from './chrome-navigation.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const {file,mode,engine,isolatePrior}=parseBatchOptions(process.argv.slice(2));
@@ -21,7 +24,7 @@ const fullPath=resolve(file),source=readFileSync(fullPath,'utf8');
 const entries=parseBatchUrls(source);
 const inputSha256=createHash('sha256').update(source).digest('hex');
 const folder=join(root,'data','batches'),jobsFolder=join(root,'data','v3-jobs');
-const engineEnabled=engine==='v2'||(cfg.v3Experimental===true&&Number(process.versions.node.split('.')[0])>=24);
+const engineEnabled=Number(process.versions.node.split('.')[0])>=24;
 const readReceipt=id=>{
  const f=join(root,'data','runs','stable-'+id,'receipt.json');
  if(!existsSync(f))return null;
@@ -40,7 +43,8 @@ function getBarriers(excludeFile=null){
  if(existsSync(jobsFolder))for(const f of readdirSync(jobsFolder).filter(f=>/^\d{8,16}\.events\.jsonl$/.test(f))){
    const id=f.split('.')[0];if(!jobs.some(j=>j.productId===id))jobs.push({productId:id,state:'orphan',slots:[{state:'unknown'}]});
  }
- const blocked=collectBatchBarriers({journals,jobs,products:readRegistry(root).products});
+ const blocked=collectBatchBarriers({journals,jobs,products:readRegistry(root).products,
+   verifyHistoricalJob:job=>assertCompletedHistoricalJob(root,job,loadMap(root,job.productId,readReceipt(job.productId)?.images))});
  const locks=join(root,'data','locks');
  if(existsSync(locks))for(const file of readdirSync(locks)){
    const m=/^product-(\d{8,16})\.lock$/.exec(file);if(!m)continue;
@@ -86,6 +90,7 @@ if(mode==='--check'){
  mkdirSync(folder,{recursive:true});
  const fileName=join(folder,'batch-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8)+'.json');
  const journal={schemaVersion:2,status:'running',engine,libraryPath:app.libraryPath,createdAt:new Date().toISOString(),
+   coordinatorPid:process.pid,workflowStartedAt:inspectLock(root,'workflow').startedAt,
    inputFile:fullPath,inputSha256,...(isolation?{isolation}:{}),items:planned.map(x=>({...x,status:'planned',startedAt:null,finishedAt:null,error:null}))};
  const save=()=>{
   const tmp=fileName+'.'+randomUUID().slice(0,6)+'.tmp';
@@ -108,10 +113,10 @@ if(mode==='--check'){
   };
   const call=(args,timeout)=>{
   const child=spawnSync(process.execPath,[join(root,'scripts','ecom.mjs'),...args],{
-   cwd:root,encoding:'utf8',windowsHide:true,timeout,maxBuffer:8*1024*1024,env:{...process.env,ECOM_ISOLATED_BATCH_JOURNAL:isolation&&args[0]==='capture'?fileName:''}});
+   cwd:root,encoding:'utf8',windowsHide:true,timeout,maxBuffer:8*1024*1024,env:{...process.env,ECOM_BATCH_LIBRARY:app.libraryPath,ECOM_ISOLATED_BATCH_JOURNAL:isolation&&['capture','resume-detached'].includes(args[0])?fileName:''}});
   let obj=null;try{obj=JSON.parse((child.stdout||'').trim())}catch{}
-  const error=String(child.error?.message||obj?.error||child.stderr||'').slice(0,1200);
-  const uncertainProcess=!!child.error||child.status===null||obj?.exitCode===null||/ETIMEDOUT|timeout.*spawn|spawn.*timeout/i.test(error);
+  const error=String(child.error?.message||obj?.error||obj?.result?.error||child.stderr||'').slice(0,1200);
+  const uncertainProcess=!!child.error||child.status===null||!obj||obj?.exitCode===null||/ETIMEDOUT|timeout.*spawn|spawn.*timeout/i.test(error);
   if(uncertainProcess)workflow.markUncertain(error||'Batch child exit uncertain');
    return {ok:!child.error&&child.status===0,code:child.status,result:obj?.result??null,error,uncertainProcess};
  };
@@ -130,17 +135,29 @@ if(mode==='--check'){
   const lock=inspectLock(root,id);if(!['absent','stale'].includes(lock.status))return false;
   return receipt.captureVersion==='v3.1-experimental'?!!job:receipt.eagle==='partially_verified'&&!!receipt.eagleBatches?.length;
  };
- const refreshIndex=()=>{
+ const canResumeDetached=(entry,attempt)=>{
+   if(isolation||inspectLock(root,entry.productId).status!=='absent'||inspectLock(root,'workflow-child').status!=='absent')return false;
+   const r=attempt.receipt,b=r?.navigationContext;
+   if(!b||attempt.result?.status!=='incomplete_before_eagle'||b.engine!==engine||
+      b.libraryPath!==resolve(app.libraryPath).toLowerCase()||b.inputSha256!==createHash('sha256').update(entry.fullUrl).digest('hex')||
+      b.browserMode!==(process.env.CHROME_CONNECTION_MODE||cfg.chromeMode||'project'))return false;
+   return canResumeDetachedNavigation(r,readRegistry(root).products[entry.productId],{...entry,engine},{binding:b});
+  };
+  const refreshIndex=()=>{
   const result=call(['v3-index','--build'],BATCH_BUDGETS.index);
   return {...result,ok:result.ok&&result.result?.status==='index_ready'};
  };
  const run=(kind,entry)=>{
   const id=entry.productId;
   if(kind==='capture'){
-   const result=call([engine==='v3'?'capture-v3':'capture',entry.fullUrl],BATCH_BUDGETS.capture);
+   const result=call(['capture',entry.fullUrl],BATCH_BUDGETS.capture);
    return {...result,ok:result.ok&&result.result?.workflowStatus==='complete',receipt:readReceipt(id)};
   }
-  if(kind==='finish'){
+  if(kind==='resume-detached'){
+     const result=call(['resume-detached',entry.fullUrl],BATCH_BUDGETS.capture);
+     return {...result,ok:result.ok&&result.result?.workflowStatus==='complete',receipt:readReceipt(id)};
+   }
+   if(kind==='finish'){
     // The read-only stitch plan verifies the complete source map and checks
     // any prior submission marker. A pre-render timeout must not replay an add.
     const checked=call(['stitch-eagle',id,'750','--check'],BATCH_BUDGETS.read);
@@ -152,7 +169,10 @@ if(mode==='--check'){
   }
   // A successful read-only check proves recovery is supported; never retry
   // the original capture or a failed recovery apply in the same batch.
-  const applied=call(['recover','--apply',id,entry.fullUrl],BATCH_BUDGETS.recovery);
+  const checked=call(['recover','--check',id,entry.fullUrl],BATCH_BUDGETS.recovery);
+   if(!checked.ok||!['ready_partial_recovery','ready_no_write_recovery','already_complete','ready_postprocess_only'].includes(checked.result?.status))
+     return {...checked,ok:false,error:checked.error||'Unified recovery check not ready; no writes'};
+   const applied=call(['recover','--apply',id,entry.fullUrl],BATCH_BUDGETS.recovery);
     return {...applied,ok:applied.ok&&['complete','already_complete'].includes(applied.result?.status),
       recovered:true,finalized:true,receipt:readReceipt(id)};
  };
@@ -164,7 +184,8 @@ if(mode==='--check'){
    save();
  };
  const {summary,halt}=runBatchQueue({entries,engine,classify,
-  barriers:scopedBarriers,run,saveRow,canRecover,refreshIndex,verifyDelivery,
+  barriers:scopedBarriers,run,saveRow,canRecover,refreshIndex,verifyDelivery,canResumeDetached,
+   allowLegacyRecovery:!isolation&&Number(process.versions.node.split('.')[0])>=24,
    canFinishPostprocess:entry=>inspectLock(root,entry.productId).status==='absent',
   canAutoRecover:attempt=>!attempt.uncertainProcess&&attempt.code===2&&(attempt.result?.status==='incomplete'||attempt.result?.workflowStatus==='incomplete')});
  const isolatedFinalOk=!isolation||(!halt&&guardIsolation());

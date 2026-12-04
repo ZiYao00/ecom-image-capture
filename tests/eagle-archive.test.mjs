@@ -106,6 +106,14 @@ test('shared Eagle original is classified under a new product without renaming o
  assert.equal(m.state.calls.filter(x=>x.name==='item_add').length,0);
 });
 
+test('multiple logical slots sharing one physical ID preserve all counts and use unique ID requests',async()=>{
+ const m=mockEagle(),first=m.add('Tmall-'+id+'-main-001','main');
+ const shared=(category,order)=>({...first,category,order,name:'Tmall-'+id+'-'+category+'-'+String(order).padStart(3,'0'),resolution:'reused',eagleName:first.name,sha256:'a'.repeat(64)});
+ const result=await archive({rpc:m.rpc,productId:id,images:[first,shared('main',2),shared('detail',1),shared('detail',2)],rootName});
+ assert.equal(result.status,'complete');assert.deepEqual(result.classified,{main:2,detail:2});
+ assert.equal(m.state.items.size,1);assert.equal(m.state.items.get(first.itemId).folders.length,2);
+ for(const x of m.state.calls.filter(x=>['item_get','item_add_to_folders'].includes(x.name)))assert.equal(new Set(x.args.ids).size,x.args.ids.length);
+});
 test('refuses ambiguous existing folder names before calling folder_create',async()=>{
   const m=mockEagle(),images=[m.add('Tmall-'+id+'-main-001','main')];
   m.state.roots.push({id:'F1',name:rootName,children:[]},{id:'F2',name:rootName,children:[]});

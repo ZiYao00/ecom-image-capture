@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // One command surface for humans and Agents. JSON-only results; no implicit Eagle re-import.
 import {existsSync,readFileSync} from 'node:fs';
-import {parseBatchOptions} from './batch-core.mjs';
+import {parseBatchOptions,BATCH_BUDGETS} from './batch-core.mjs';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {holdWorkflowLock} from './workflow-lock.mjs';
+import {inspectLock} from './lock-health.mjs';
+import {readRegistry} from './capture-store.mjs';
+import {canResumeDetachedNavigation} from './chrome-navigation.mjs';
+import {loadJob} from './v3-job-state.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const args=process.argv.slice(2);
@@ -22,7 +28,7 @@ const run=(exe,argv,{timeout=90000,cwd=root}={})=>{
   cwd,windowsHide:true,encoding:'utf8',timeout,maxBuffer:5*1024*1024,
   env:{...process.env,PYTHONIOENCODING:'utf-8'}
  });
- return {ok:!child.error&&child.status===0,code:child.status,
+ return {ok:!child.error&&child.status===0,code:child.status,uncertainProcess:!!child.error||child.status===null,
   output:decode((child.stdout||'').trim()),stdout:(child.stdout||'').trim().slice(-4000),
   error:String(child.error?.message||child.stderr||'').trim().slice(-1600)};
 };
@@ -58,9 +64,8 @@ const init=runSteps=>{
  return {steps,record};
 };
 async function setup(checkOnly=false){
- const [major,minor]=process.versions.node.split('.').map(Number);
- if(major<20||(major===20&&minor<19)){
-  emit({status:'needs_action',stage:'node_version',message:'Node.js 20.19.0 or newer is required.'},10);return;
+ if(Number(process.versions.node.split('.')[0])<24){
+  emit({status:'needs_action',stage:'node_version',message:'Node.js 24 or newer is required.'},10);return;
  }
  if(process.platform!=='win32'){
   emit({status:'unsupported_platform',stage:'platform',nextActions:[action('windows','Use Windows for the current version')]},2);
@@ -114,9 +119,9 @@ function doctor(){
    ...(report.checks?.eagle?.status==='passed'?[]:[eagleHint])
   ]},report.readiness?.capture?0:10);
 }
-function capture(incoming,{scanOnly=false,resume=false,v3=false}={}){
-  if(v3&&(Number(process.versions.node.split('.')[0])<24||config().v3Experimental!==true)){emit({status:'v3_experimental_disabled',message:'Enable v3Experimental only for an approved controlled trial; normal capture remains V2.'},10);return}
- if(!incoming.length||incoming.length>2){emit({status:'invalid_arguments',usage:resume?'ecom resume <productId> [outputRoot]':'ecom capture "<full URL>" [outputRoot]'},2);return}
+function capture(incoming,{scanOnly=false,resume=false,detached=false}={}){
+  if(!scanOnly&&Number(process.versions.node.split('.')[0])<24){emit({status:'needs_action',stage:'node_version',message:'Node.js 24 or newer is required.'},10);return}
+ if(!incoming.length||incoming.length>2||(detached&&incoming.length!==1)){emit({status:'invalid_arguments',usage:resume?'ecom resume <productId> [outputRoot]':'ecom capture "<full URL>" [outputRoot]'},2);return}
  const [target,dest]=incoming;
  if(resume&&!/^[0-9]{8,16}$/.test(target||'')){emit({status:'invalid_product_id'},2);return}
  if(!resume){
@@ -136,13 +141,54 @@ function capture(incoming,{scanOnly=false,resume=false,v3=false}={}){
    nextActions:[...(report?.chrome?.status==='passed'?[]:[chromeHint]),...(!scanOnly&&report?.eagle?.status!=='passed'?[eagleHint]:[])]},10);
   return;
  }
- const childArgs=resume?['--resume-existing',target,...(dest?[dest]:[])]:
-   scanOnly?['--dry-run',target]:v3?['--v3',target,...(dest?[dest]:[])]:[target,...(dest?[dest]:[])];
- const result=node('capture.mjs',childArgs,420000);
- emit({status:result.ok?'completed':'failed_no_automatic_retry',
-   operation:resume?'resume':scanOnly?'scan':v3?'capture-v3':'capture',exitCode:result.code,
-   result:result.output||result.stdout, ...(result.ok?{}:{error:result.error,nextActions:[noRestart]})},
-  result.ok?0:2);
+ const childArgs=detached?['--resume-detached-navigation-v3',target]:resume?['--resume-existing',target,...(dest?[dest]:[])]:
+   scanOnly?['--dry-run',target]:[target,...(dest?[dest]:[])];
+ const standalone=!scanOnly&&!resume&&!detached&&!process.env.ECOM_WORKFLOW_LEASE;
+ const id=resume?target:new URL(target).searchParams.get('id');
+ let workflow=null;
+ try{
+   if(standalone)workflow=holdWorkflowLock(root,{coordinator:true});
+   let result=node('capture.mjs',childArgs,BATCH_BUDGETS.worker);
+   const steps=[];
+   const record=(stage,r)=>{steps.push({stage,exitCode:r.code,status:r.output?.status??null,uncertainProcess:r.uncertainProcess,...(r.error?{error:r.error}:{})});if(r.uncertainProcess)workflow?.markUncertain(r.error||stage+' process outcome uncertain');return r;};
+   const idle=()=>inspectLock(root,'workflow-child').status==='absent'&&inspectLock(root,id).status==='absent';
+   const receipt=()=>{const p=join(root,'data','runs','stable-'+id,'receipt.json');return existsSync(p)?JSON.parse(readFileSync(p,'utf8')):null};
+   record('capture',result);
+   if(standalone&&!result.ok&&!result.uncertainProcess&&result.code===2&&idle()){
+     const old=receipt(),binding=old?.navigationContext;
+     const identity={productId:id,skuId:new URL(target).searchParams.get('skuId'),engine:'v3'};
+     if(binding&&binding.inputSha256===createHash('sha256').update(target).digest('hex')&&
+        canResumeDetachedNavigation(old,readRegistry(root).products[id],identity,{binding})){
+       result=record('detached_zero_write_resume',node('capture.mjs',['--resume-detached-navigation-v3',target],BATCH_BUDGETS.worker));
+     }
+   }
+   // A successful read-only recovery check, never an import retry, authorizes
+   // one recovery of an already recorded partial job. The batch parent owns
+   // this same decision when it delegates a capture.
+   if(standalone&&!result.ok&&!result.uncertainProcess&&result.code===2&&idle()&&
+      (result.output?.status==='incomplete'||result.output?.workflowStatus==='incomplete')){
+     const old=receipt();
+     if(old?.images?.length&&old.folderIds?.main&&old.folderIds?.detail&&loadJob(root,id)){
+       const checked=record('recover_check',node('recover-product.mjs',['--check',id,target],BATCH_BUDGETS.recovery));
+       if(checked.ok&&checked.output?.status==='ready_partial_recovery'&&idle()){
+         const recovered=record('recover_apply',node('recover-product.mjs',['--apply',id,target],BATCH_BUDGETS.recovery));
+         if(recovered.ok&&recovered.output?.status==='complete')result={...recovered,output:{...recovered.output,workflowStatus:'complete',recovered:true}};
+         else result=recovered;
+       }else if(checked.ok&&checked.output?.status==='already_complete')result={...checked,output:{...checked.output,workflowStatus:'complete'}};
+     }
+   }
+   let verification=null;
+   if(standalone&&result.ok){
+     const checked=record('verify_live',node('verify-live-product.mjs',[id,'--check'],BATCH_BUDGETS.read));
+     verification=checked.output;
+     if(!checked.ok||verification?.status!=='complete')result={...result,ok:false,code:2,error:checked.error||'Independent delivery verification did not pass'};
+   }
+   emit({status:result.ok?'completed':'failed_no_automatic_retry',
+     operation:detached?'resume-detached-navigation':resume?'resume':scanOnly?'scan':'capture',exitCode:result.code,
+     result:result.output||result.stdout,...(standalone?{steps,verification}:{}),...(result.ok?{}:{error:result.error,nextActions:[noRestart]})},
+     result.ok?0:2);
+ }catch(e){emit({status:'failed_no_automatic_retry',operation:'capture',error:String(e.message||e),nextActions:[noRestart]},2);}
+ finally{workflow?.release()}
 }
 function simple(script,argv,{timeout=90000,operation}={}){
  const r=node(script,argv,timeout);
@@ -157,7 +203,7 @@ switch(command){
  }
  case 'doctor':if(args.length)emit({status:'invalid_arguments',usage:'ecom doctor'},2);else doctor();break;
  case 'capture':capture(args);break;
-  case 'capture-v3':capture(args,{v3:true});break;
+  case 'capture-v3':capture(args);break; // old automation alias, same engine
   case 'v3-resume':if(args.length!==2||!['--check','--apply'].includes(args[0])||!/^[0-9]{8,16}$/.test(args[1]))emit({status:'invalid_arguments',usage:'ecom v3-resume --check|--apply <productId>'},2);
     else simple('v3-resume-no-write.mjs',args,{operation:'v3-resume',timeout:540000});break;
   case 'v3-resume-partial':if(args.length<2||args.length>3||!['--check','--apply'].includes(args[0])||!/^[0-9]{8,16}$/.test(args[1]))emit({status:'invalid_arguments',usage:'ecom v3-resume-partial --check|--apply <productId> [originalTmallUrl]'},2);
@@ -176,11 +222,13 @@ switch(command){
    else simple('source-closeout.mjs',args,{operation:'source-closeout',timeout:0});
    break;
   }
-  case 'batch': {
-   let parsed;try{parsed=parseBatchOptions(args)}catch(e){emit({status:'invalid_arguments',usage:'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3] [--isolate-prior ID]',error:e.message},2);break}
+  case 'batch-status':if(args.length>1)emit({status:'invalid_arguments',usage:'ecom batch-status [journal basename]'},2);
+     else simple('lock-health-cli.mjs',['batch-status',...args],{operation:'batch-status'});break;
+   case 'batch': {
+   let parsed;try{parsed=parseBatchOptions(args)}catch(e){emit({status:'invalid_arguments',usage:'ecom batch <urls.txt|urls.json> [--check|--apply]',error:e.message},2);break}
    // The queue owns bounded child operations; a second aggregate timeout could
    // terminate the coordinator while a child still has an unresolved write.
-   simple('batch-capture.mjs',[parsed.file,parsed.mode,'--engine',parsed.engine,...(parsed.isolatePrior?['--isolate-prior',parsed.isolatePrior]:[])],{operation:'batch',timeout:0});break;
+   simple('batch-capture.mjs',[parsed.file,parsed.mode],{operation:'batch',timeout:0});break;
   }
   case 'recover-duplicates':if(args.length!==2||!/^[0-9]{8,16}$/.test(args[0])||
       !['--check','--apply'].includes(args[1]))
@@ -200,6 +248,8 @@ switch(command){
    else simple('verify-live-product.mjs',args,{operation:'verify-live',timeout:180000});break;
  case 'scan':capture(args,{scanOnly:true});break;
  case 'resume':capture(args,{resume:true});break;
+ case 'resume-detached':capture(args,{detached:true});break;
+ case 'resume-detached-v3':capture(args,{detached:true});break; // legacy same-engine alias
  case 'export':if(args.length!==1||!/^[0-9]{8,16}$/.test(args[0]))emit({status:'invalid_arguments',usage:'ecom export <productId>'},2);
   else simple('capture.mjs',['--copy-only',args[0]],{operation:'export',timeout:180000});break;
  case 'stitch-eagle':if(!args.length||!/^[0-9]{8,16}$/.test(args[0])||args.length>5)
@@ -262,15 +312,17 @@ switch(command){
    'ecom industry --sync-eagle [productId] - sync verified long-image industry/subcategory tags; no smart-folder creation',
    'ecom industry --set <productId> <industryCode> <subcategoryCode> - manual-locked correction',
    'ecom industry --list [industryCode] - list stored classifications',
-   'ecom capture-v3 "<full Tmall URL>" [outputRoot] - EXPERIMENTAL; disabled unless local config enables v3Experimental',
-  'ecom batch <urls.txt|urls.json> [--check|--apply] [--engine v2|v3] [--isolate-prior ID] - serial verified queue; V3 requires local opt-in',
+   'ecom capture-v3 - compatibility alias of capture; no separate engine or opt-in',
+  'ecom batch <urls.txt|urls.json> [--check|--apply] - serial verified queue; one exact-byte engine',
+   'ecom batch-status [journal basename] - read-only durable batch/worker status, no restart',
    'ecom source-closeout AA|BB --check|--prepare | --apply <snapshotId> - preserve original IDs, unlink only snapshot sources',
    'ecom map-eagle <productId> --check|--apply - verify and mirror product-level order map',
    'ecom reconcile-reused <productId> --check|--apply - map proven reused source without new imports',
    'ecom verify-live <productId> --check|--apply - reconcile current Eagle archive and long image into registry',
    'ecom recover-duplicates <productId> --check|--apply - optional exact duplicate recovery (max 10, verified local images)',
    'ecom scan "<full Tmall URL>" - read-only browser scan; no Eagle item_add',
-  'ecom resume <productId> [outputRoot] - explicit safe resume only',
+  'ecom resume <productId> [outputRoot] - safe retained-page resume with original zero-write proof',
+   'ecom resume-detached|resume-detached-v3 "<full original URL>" - one-time zero-write navigation recovery; uses unified engine and preserves binding',
   'ecom migrate-eagle --check|--apply - move existing Eagle product folders under one root; retain item IDs',
   'ecom recover-eagle <productId> --check|--apply - recover verified local fallback files, no blind retry',
   'ecom finish <productId> - verify existing archive then stitch only the finished long image',

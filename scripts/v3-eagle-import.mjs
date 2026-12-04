@@ -2,7 +2,7 @@
 // PREVENTS duplicate item_add: write an intent before any official API mutation.
 import {existsSync,statSync} from 'node:fs';
 import {requestEagle,eagleFailureDetails} from './eagle-request.mjs';
-import {openFingerprintDatabase,inspectIndexedItem,chooseExactMatch,sha256File,findVisibleEagleItem,commitVerifiedIndexRows} from './v3-fingerprint.mjs';
+import {openFingerprintDatabase,inspectIndexedItem,chooseExactMatch,sha256File,findVisibleEagleItem,commitVerifiedIndexRows,assertFingerprintInventory,refreshFingerprintIndex,listWebApiItems,visibleEagleItemCount} from './v3-fingerprint.mjs';
 import {validateHistoricalExclusion} from './historical-source-evidence.mjs';
 import {prefetchOriginalRepresentation,validateOriginalRepresentation,saveCacheFile} from './v3-prefetch.mjs';
 import {createJob,createStoredJob,recordJobEvent,acquireLibraryLock,maySubmitSlot,loadJob,assertNoWriteResume} from './v3-job-state.mjs';
@@ -106,6 +106,52 @@ export async function resolveV3ExactMatch({index,sha256,folderId,getById,library
   return chooseExactMatch(checked,folderId);
 }
 
+// A generated JPEG uses the same exact-byte index and official write protocol as
+// source images. The caller owns the durable stitch marker and logical name.
+export function createV3LongDelivery({root,libraryPath,indexPath,linkFolders,checkLibrary=visibleEagleItemCount,
+  listItems=listWebApiItems,getById=eagleV2GetById,getVisibleItem=findVisibleEagleItem,
+  importLocal=eagleV2AddFromPath,verificationDelays}={}){
+ if(!root||!libraryPath||!indexPath||typeof linkFolders!=='function'||typeof checkLibrary!=='function')
+   throw Error('Missing V3 long delivery binding');
+ return async({part,folderId,recordIntent,recordAck})=>{
+   const release=acquireLibraryLock(root,libraryPath);
+   let db;
+   try{
+     db=await openFingerprintDatabase(indexPath,{libraryPath}); // initialize or refresh for the verified active library
+     const inventory=await refreshFingerprintIndex(db,libraryPath,{listItems});
+     const total=inventory.libraryItemTotal,generation=db.info().activeGeneration;
+     if(await checkLibrary()!==total)throw Error('Long image library inventory changed before write');
+     const match=await resolveV3ExactMatch({index:db,sha256:part.sha256,folderId,getById,libraryPath,getVisibleItem});
+     if(match&&(match.width!==part.width||match.height!==part.height||match.size!==part.bytes||!/^jpe?g$/i.test(match.ext)))
+       throw Error('Long duplicate physical metadata conflicts with the rendered part');
+     await assertFingerprintInventory(db,libraryPath,{listItems});
+     if(!existsSync(part.file)||statSync(part.file).size!==part.bytes||await sha256File(part.file)!==part.sha256)
+       throw Error('Rendered long image changed before submission');
+     if(await checkLibrary()!==total||db.info().activeGeneration!==generation)
+       throw Error('Long image inventory changed at submission guard');
+     let id;
+     if(match){
+       id=match.id;
+       recordIntent({kind:'reuse',itemId:id,physicalName:match.name,priorFolders:match.folders});
+       if(!match.folders.includes(folderId))await linkFolders([id],[folderId]);
+     }else{
+       recordIntent({kind:'import'});
+       id=await importLocal({path:part.file,name:part.name,folder:folderId});
+       recordAck(id);
+       if(db.hasItemId(id))throw Error('Long import acknowledged existing ID; no retry');
+     }
+     const proof=await verifyEagleById(id,{getById,libraryPath,expectedSha:part.sha256,folderId,getVisibleItem,
+       checkLibrary,expectedTotal:total+(match?0:1),preserveFolders:match?.folders||[],
+       preserveName:match?.name||part.name,delays:verificationDelays});
+     if(!proof||proof.width!==part.width||proof.height!==part.height||proof.size!==part.bytes)
+       throw Error('Long image import/link not independently verified; no retry');
+     if(db.info().activeGeneration!==generation)throw Error('Long fingerprint generation changed');
+     commitVerifiedIndexRows(db,[proof],total+(match?0:1));
+     await assertFingerprintInventory(db,libraryPath,{listItems});
+     return {...proof,reused:!!match};
+   }finally{db?.close();release()}
+ };
+}
 export async function processV3ImportedImages({root,productId,url,images,libraryPath,folderIds,
   indexPath,getById=eagleV2GetById,importLocal=eagleV2AddFromPath,getVisibleItem=findVisibleEagleItem,
   verificationDelays=undefined,linkFolders,fetchImage=(sourceUrl)=>prefetchOriginalRepresentation(sourceUrl),checkLibrary=null,checkInventory=null,refreshInventory=null,
@@ -328,6 +374,8 @@ export async function processV3ImportedImages({root,productId,url,images,library
             savedWidth:verified.width,savedHeight:verified.height,ext:verified.ext});
         }else{
           if(!maySubmitSlot(slot))throw Error('V3 slot may have been submitted; never auto resubmit');
+           if(!existsSync(slot.cachePath)||statSync(slot.cachePath).size!==slot.bytes||await sha256File(slot.cachePath)!==slot.sha256)
+             throw Error('V3 original cache changed before submission; no Eagle write');
           recordJobEvent(root,job,{slotKey:key,state:'import_intent',
             event:'single_eagle_import_submitting',metadata:{submitIntentRecorded:true}});
           const id=await importLocal({path:slot.cachePath,name:slot.name,folder:folderId,website:url});

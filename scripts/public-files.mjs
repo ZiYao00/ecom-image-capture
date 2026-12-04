@@ -24,7 +24,7 @@ export const publicScripts = [
  'stitch-core.mjs','stitch-detail.mjs','public-files.mjs','audit-public.mjs',
  'browser-port.mjs','browser-lifecycle.mjs','ecom.mjs','archive-product.mjs',
   'eagle-archive.mjs','storage-mode.mjs','build-eagle-plugin.mjs',
-  'eagle-current.mjs','stitch-eagle-core.mjs','stitch-eagle.mjs',
+  'eagle-current.mjs','stitch-eagle-core.mjs','stitch-eagle.mjs','eagle-long-map.mjs',
    'eagle-migration-core.mjs','migrate-eagle-folders.mjs',
    'recover-eagle-local.mjs','eagle-batch.mjs',
     'batch-core.mjs','batch-capture.mjs','batch-isolation.mjs','verify-live-product.mjs',

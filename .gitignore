@@ -125,6 +125,7 @@ data/
 !/scripts/chrome-navigation.mjs
 !/scripts/recover-duplicates.mjs
 !/scripts/eagle-product-map.mjs
+!/scripts/eagle-long-map.mjs
 !/scripts/eagle-source-index.mjs
 !/scripts/eagle-reuse-resolution.mjs
 !/scripts/eagle-map-mirror.mjs

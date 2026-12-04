@@ -85,10 +85,14 @@ test('dense read-only delivery preview is accepted by the unchanged V1 plugin pa
 function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true,dropPaths=false,modernPaths=false}={}){
   const html=readFileSync(join(root,'html3.html'),'utf8'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   class Element{
-    constructor(){this.children=[];this.listeners=new Map();this.style={setProperty:()=>{}};this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.classList={add(){},remove(){}};}
+    constructor(){this.children=[];this.listeners=new Map();this.styles=new Map();this.style={setProperty:(k,v)=>this.styles.set(k,v)};this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.classList={add(){},remove(){}};}
     addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,[]);this.listeners.get(type).push(fn);}
     fire(type,event={}){return Promise.all((this.listeners.get(type)||[]).map(fn=>fn(event)));}
     setAttribute(k,v){this.attrs[k]=v;}
+    setPointerCapture(id){this.captured=id;}
+    hasPointerCapture(id){return this.captured===id;}
+    releasePointerCapture(id){if(this.captured===id)this.captured=null;}
+    focus(){}
     appendChild(child){if(child.fragment)this.children.push(...child.children);else this.children.push(child);}
     replaceChildren(...children){this.children=children;}
     replaceWith(){}
@@ -133,7 +137,10 @@ function navigationHarness({selection='long',missing=[],broken=[],delay=null,loc
     onPluginCreate(){},onPluginRun(fn){state.rerun=fn},onLibraryChanged(fn){state.libraryChanged=fn}};
   if(locationAPI)api.folder.open=async id=>{state.opens.push(id);if(state.openDelay)await state.openDelay(id);if(state.openFault)throw Error('open fault');if(state.confirmSelection)state.folders=[roots.get(id)];};
   if(showAPI)api.app.show=async()=>{state.shows++;if(state.showFault)throw Error('show fault');return state.showResult};
-  const window=new Element();Object.assign(window,{eagle:api,innerWidth:1160,scrollTo(){state.scrolls++}});
+  const window=new Element();Object.assign(window,{eagle:api,innerWidth:1160,scrollY:0,getComputedStyle:()=>({paddingLeft:'24px',paddingRight:'24px'}),scrollTo(x,y){state.scrolls++;this.scrollY=y;}});
+  const stage=get('preview-stage'),phone=get('phone');stage.clientWidth=800;stage.scrollLeft=0;
+  Object.defineProperty(phone,'offsetWidth',{get(){return (parseFloat(phone.styles.get('--screen-width'))||390)+14}});
+  Object.defineProperty(stage,'scrollWidth',{get(){return Math.max(stage.clientWidth,phone.offsetWidth+48)}});
   class FixtureURL extends URL{static createObjectURL(file){return 'blob:fixture/'+file.name;}static revokeObjectURL(){}}
   const globals={document,window,URL:FixtureURL,Intl,console,setTimeout:(fn)=>setImmediate(fn)};
   if(modernPaths)globals.require=id=>{assert.equal(id,'electron');return {webUtils:{getPathForFile:file=>file.modernPath||''}};};
@@ -146,9 +153,51 @@ function navigationHarness({selection='long',missing=[],broken=[],delay=null,loc
   };
   const drop=(files,items=[])=>document.fire('drop',{dataTransfer:{types:['Files'],files,items},preventDefault(){}});
   const fileFor=item=>({name:item.name+'.'+item.ext,size:item.size,path:item.filePath});
-  return {state,roots,products,details,pids,itemGroups,sliceGroups,get,api,document,title,position,imgs,key,waitFor,drop,fileFor,
+  return {state,roots,products,details,pids,itemGroups,sliceGroups,get,api,document,window,title,position,imgs,key,waitFor,drop,fileFor,
     ready:()=>waitFor(()=>!get('browse-nav').hidden&&!get('browse-next').disabled,'initial browse queue')};
 }
+test('canvas pan clamps to free width, preserves position through zoom and paging, and centers without changing zoom',async()=>{
+ const h=navigationHarness();await h.ready();
+ const stage=h.get('preview-stage'),phone=h.get('phone'),slider=h.get('zoom-slider');
+ const x=()=>parseFloat(phone.styles.get('--pan-x'));
+ const fire=(type,opts)=>stage.fire(type,{pointerId:7,isPrimary:true,button:0,pointerType:'mouse',clientX:300,clientY:400,target:phone,preventDefault(){},...opts});
+ assert.equal(x(),174);
+ await fire('pointerdown',{});assert.equal(stage.captured,7);
+ await fire('pointermove',{clientX:420,clientY:250});assert.equal(x(),294);assert.equal(h.window.scrollY,150);
+ await fire('pointermove',{clientX:1500});assert.equal(x(),348);
+ await fire('pointerup',{});assert.equal(stage.captured,null);
+ await h.get('browse-next').click();assert.equal(x(),348);
+ slider.value='150';await slider.fire('input');assert.equal(x(),153);
+ await h.get('preview-center').click();assert.equal(x(),77);assert.equal(h.get('zoom-value').textContent,'150%');
+ await h.get('pan-handle').fire('keydown',{key:'ArrowLeft',preventDefault(){},stopPropagation(){}});assert.ok(Math.abs(x()-45)<=1);
+ await h.get('pan-handle').fire('keydown',{key:'Home',preventDefault(){},stopPropagation(){}});assert.equal(x(),77);
+ await fire('pointerdown',{pointerType:'touch'});assert.equal(stage.captured,null);
+ await fire('pointerdown',{});await fire('pointercancel',{});assert.equal(stage.captured,null);
+ stage.clientWidth=500;await h.window.fire('resize');
+ assert.equal(x(),0);assert.ok(stage.scrollLeft>0);
+ const before=stage.scrollLeft;await fire('pointerdown',{});await fire('pointermove',{clientX:250});await fire('pointerup',{});
+ assert.ok(stage.scrollLeft>before);
+ await h.get('preview-center').click();assert.equal(stage.scrollLeft,Math.round((stage.scrollWidth-stage.clientWidth)/2));
+});
+test('mapped shared long family uses logical names and retains physical ID, including repeated logical parts',async()=>{
+ const h=navigationHarness({selection:'slice'});await h.ready();
+ const shared={...h.itemGroups[0][0],folders:[h.products[0].id,h.products[1].id]};
+ h.itemGroups[0][0]=shared;h.itemGroups[1]=[shared];
+ const family={width:750,signature:'b'.repeat(64),parts:[1,2].map(n=>({
+   name:'Tmall-'+h.pids[1]+'-detail-long-750w-part'+n,id:shared.id,physicalName:shared.name,
+   width:750,height:1500,bytes:1000,sha256:'a'.repeat(64),reused:true
+ }))};
+ h.products[1].description='[ECOM-LONG-MAP-V1]'+JSON.stringify({v:1,pid:h.pids[1],families:[family]})+'[/ECOM-LONG-MAP-V1]';
+ h.state.folders=[h.products[1]];h.state.items=[shared];
+ await h.get('eagle-load').click();
+ await h.waitFor(()=>h.title().includes('长图预览'),'shared long mapping');
+ assert.match(h.title(),new RegExp(h.pids[1]));assert.equal(h.imgs().length,2);
+ assert.deepEqual(h.imgs().map(x=>x.src),[shared.fileURL,shared.fileURL]);
+ assert.ok(h.imgs()[1].alt.endsWith('-part2'));
+ h.state.folders=[];h.state.items=[shared];
+ await h.get('eagle-load').click();
+ assert.match(h.get('load-status').textContent,/共享长图关联多个商品/);
+});
 test('long preview uses same-category snapshot order, groups parts, preserves zoom and leaves scroll/slider keys alone',async()=>{
   const h=navigationHarness();await h.ready();
   assert.match(h.title(),new RegExp(h.pids[1]+' .*长图预览'));assert.equal(h.position(),'2 / 3');

@@ -9,6 +9,7 @@ import {readRegistry,updateProduct,acquireProductLock} from './capture-store.mjs
 import {eagleArchiveRpc} from './eagle-archive.mjs';
 import {readCurrentEagleProduct,listFolderItems,hashEagleFile} from './eagle-current.mjs';
 import {planEagleStitch} from './stitch-eagle-core.mjs';
+import {readLongFolder,parseLongMap,longFamilyForPlan} from './eagle-long-map.mjs';
 import {syncIndustryAfterProductComplete} from './industry-eagle.mjs';
 import {verifyDeliveryMode} from './copy-delivery.mjs';
 import {holdWorkflowLock} from './workflow-lock.mjs';
@@ -40,8 +41,11 @@ try{
  if(snapshot.status==='complete'&&(mapExtrasNonBlocking||!snapshot.unrelated.length)){
   const plan=planEagleStitch(snapshot,{width:750});
   const files=await listFolderItems(rpc,snapshot.folders.productFolderId);
-  for(let i=0;i<plan.names.length;i++){
-   const candidates=files.filter(x=>x.name===plan.names[i]);
+  const folder=await readLongFolder(rpc,snapshot.folders.productFolderId,id);
+   const family=longFamilyForPlan(parseLongMap(folder.description,id),id,plan);
+   for(let i=0;i<plan.names.length;i++){
+    const mapped=family?.parts[i];
+   const candidates=files.filter(x=>mapped?x.id===mapped.id&&x.name===mapped.physicalName:x.name===plan.names[i]);
    if(candidates.length!==1){summary.longStatus='missing_or_ambiguous';break;}
    const item=candidates[0];
    if(item.width!==plan.width||item.height!==plan.partHeights[i]||
@@ -50,7 +54,8 @@ try{
    }
    try{
     const file=await hashEagleFile(item);
-    summary.longParts.push({name:item.name,itemId:item.id,width:item.width,height:item.height,bytes:file.bytes,sha256:file.sha256});
+    if(mapped&&(file.sha256!==mapped.sha256||file.bytes!==mapped.bytes))throw Error('Mapped long-image physical proof changed');
+     summary.longParts.push({name:plan.names[i],itemId:item.id,width:item.width,height:item.height,bytes:file.bytes,sha256:file.sha256,...(mapped?{physicalName:item.name,reused:mapped.reused}:{})});
    }catch(e){summary.longStatus='physical_file_invalid';summary.longError=String(e.message||e);break;}
   }
   if(summary.longParts.length===plan.names.length&&summary.longStatus==='not_checked')

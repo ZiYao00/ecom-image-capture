@@ -9,6 +9,10 @@ import {holdWorkflowLock} from './workflow-lock.mjs';
 import {assertIndustryMigrationNotActive} from './eagle-industry-move.mjs';
 import {eagleArchiveRpc} from './eagle-archive.mjs';
 import {stitchEagleProduct} from './stitch-eagle-core.mjs';
+import {loadJob} from './v3-job-state.mjs';
+import {loadMap} from './eagle-product-map.mjs';
+import {sameLibraryBinding} from './library-relocation.mjs';
+import {createV3ReadbackRpc} from './v3-web-readback.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const argv=process.argv.slice(2);
@@ -40,8 +44,17 @@ if(!process.env.STITCH_FFPROBE&&cfg.ffprobeExecutablePath)
 let unlock;
 try{
   if(!checkOnly){holdWorkflowLock(root);assertIndustryMigrationNotActive(root);unlock=acquireProductLock(root,productId);}
+  const job=loadJob(root,productId);
+  const map=loadMap(root,productId,receipt.images);
+  const app=await eagleArchiveRpc(endpoint,'get_app_info',{});
+  if(!app?.libraryPath)throw Error('Missing active Eagle library');
+  for(const bound of [job?.libraryPath,map?.libraryPath,receipt.navigationContext?.libraryPath].filter(Boolean))
+    if(!sameLibraryBinding(root,bound,app.libraryPath))throw Error('Long stitch requires recorded Eagle library binding');
+  if(receipt.captureVersion==='v3.1-experimental'&&!job)throw Error('Unified capture journal missing');
+  const fingerprints={root,indexPath:join(root,'data','fingerprints','v3-eagle.sqlite'),libraryPath:app.libraryPath};
+  const rpc=createV3ReadbackRpc({eagleMcpUrl:endpoint,libraryPath:app.libraryPath});
   const result=await stitchEagleProduct({
-    rpc:(name,args)=>eagleArchiveRpc(endpoint,name,args,name==='item_add'?90000:45000),
+    rpc,fingerprints,
     productId,images:receipt.images,
     rootName:date?'天猫批量采集_'+date:receipt.archive?.rootName||null,
     width:targetWidth,apply:!checkOnly,

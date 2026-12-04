@@ -124,9 +124,9 @@ export async function archiveEagleProduct({rpc, productId, images, rootName = EC
   const missing = new Set(images.filter(x => !x.verified || !x.itemId).map(x => x.name));
   const actualById = new Map();
   // Exact itemId+name matching: a returned item_add ID alone is NOT evidence of import.
-  for (let i = 0; i < verified.length; i += 100) {
-    const group = verified.slice(i, i + 100);
-    const returned = asArray(await rpc('item_get', {ids: group.map(x => x.itemId), fullDetails: true}));
+  const verifiedIds=[...new Set(verified.map(x=>x.itemId))];
+  for (let i = 0; i < verifiedIds.length; i += 100) {
+    const returned = asArray(await rpc('item_get', {ids: verifiedIds.slice(i,i+100), fullDetails: true}));
     for (const im of returned) {
       const id = im.id || im.itemId;
       if (id && !actualById.has(id)) actualById.set(id, im);
@@ -160,7 +160,7 @@ export async function archiveEagleProduct({rpc, productId, images, rootName = EC
   result.folderIds = folderIds;
   for (const category of ['main', 'detail']) {
     const items = accepted[category];
-    const pending = items.filter(im => !(im.folders || []).includes(folderIds[category]));
+    const pending = [...new Map(items.filter(im => !(im.folders || []).includes(folderIds[category])).map(im=>[im.id||im.itemId,im])).values()];
     if (apply) for (let i = 0; i < pending.length; i += 100) {
       // Idempotent association API; never use item_add / duplicate originals.
       await rpc('item_add_to_folders', {
@@ -168,10 +168,10 @@ export async function archiveEagleProduct({rpc, productId, images, rootName = EC
       });
     }
   }
-  const all = [...accepted.main, ...accepted.detail];
+  const all = [...new Set([...accepted.main,...accepted.detail].map(x=>x.id||x.itemId))];
   const checked = new Map();
   for (let i = 0; i < all.length; i += 100) {
-    const returned = asArray(await rpc('item_get', {ids: all.slice(i, i + 100).map(x => x.id || x.itemId), fullDetails: true}));
+    const returned = asArray(await rpc('item_get', {ids: all.slice(i,i+100), fullDetails: true}));
     for (const item of returned) checked.set(item.id || item.itemId, item);
   }
   for (const category of ['main', 'detail']) {
