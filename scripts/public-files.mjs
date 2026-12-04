@@ -5,6 +5,7 @@ import {join} from 'node:path';
 export const publicStatic = [
   '.gitignore','README.md','README.en.md','LICENSE','AGENTS.md',
   'ecom.cmd','install.ps1',
+  '.agents/skills/ecom-image-capture/SKILL.md','.agents/skills/ecom-image-capture/agents/openai.yaml',
   'CHANGELOG.md','CONTRIBUTING.md','SECURITY.md',
   '.github/workflows/ci.yml','.github/ISSUE_TEMPLATE/bug_report.md',
   'package.json','package-lock.json','requirements-ocr.txt',
@@ -17,7 +18,7 @@ export const publicStatic = [
 export const publicScripts = [
  'browser.mjs','capture.mjs','capture-policy.mjs','capture-store.mjs','captures.mjs',
  'check-environment.mjs','chrome-connection.mjs','browser-response.mjs','diagnose-open.mjs',
- 'eagle-readback.mjs','eagle-reconcile.mjs','html-preview.mjs',
+ 'eagle-readback.mjs','eagle-reconcile.mjs','html-preview.mjs','share-preview.mjs',
  'lock-health-cli.mjs','lock-health.mjs','ocr.mjs','ocr-worker.py','setup-ocr.mjs',
  'package.mjs','probe-mcp.mjs','receipt-sync.mjs','reconcile-captures.mjs',
  'recover-direct.mjs','recover-known.mjs','recovery-core.mjs','setup.mjs',

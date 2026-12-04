@@ -14,6 +14,7 @@
 | Eagle 归档 | 自动建立行业、商品、主图/详情页目录；真实素材回读核验，支持已存在原图复用 |
 | 长图 | 完整归档后自动尝试生成 750px 宽详情 JPEG；原图、动图、长图均按精确字节复用，需要 FFmpeg/FFprobe |
 | 手机预览 | Eagle 插件查看详情切片/长图，缩放、同类目上一页/下一页、定位商品；本地 HTML 预览 |
+| 详情页手机分享 | `ecom share` 将本地切片或已核验 Eagle 详情切片封装为原图 ZIP，打开上传页面，用户自行上传 |
 | 存储 | 默认 Eagle + 本地副本；可选 Eagle-only 模式，按需导出 |
 | 文案 | 可选本地 OCR，分别输出主图、详情文案 |
 | 恢复 | 统一精确字节 SHA-256 去重及安全恢复，保留历史回执 |
@@ -87,6 +88,10 @@ node scripts/build-eagle-plugin.mjs
 ```
 
 生成 `release/Eagle-Detail-Preview-<插件版本>.eagleplugin`，通过 Eagle 正常安装入口安装。选中详情目录/切片或长图后打开插件，可连续浏览、缩放、定位；外部文件夹或图片支持本地预览、路径读取（Eagle 原生窗口）及手动排序。唯一源码/浏览器预览入口为 `eagle-plugin/index.html`。[插件操作及兼容边界](docs/EAGLE-ARCHIVE-PLUGIN.md)另有说明。此插件不同于 Eagle 官方 MCP Server，二者用途不同。
+
+### Agent Skill
+
+项目内 Skill：`.agents/skills/ecom-image-capture/SKILL.md`，统一路由商品采集、Eagle、拼接、OCR 与详情页手机分享。显式名称 `ecom-image-capture` 或 `电商图片采集`；也可按自然语言调用。具体触发示例、安装边界见[用户手册 §8](docs/USER-GUIDE.md)。
 
 ## 文档导航
 

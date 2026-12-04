@@ -250,7 +250,8 @@ switch(command){
  case 'resume':capture(args,{resume:true});break;
  case 'resume-detached':capture(args,{detached:true});break;
  case 'resume-detached-v3':capture(args,{detached:true});break; // legacy same-engine alias
- case 'export':if(args.length!==1||!/^[0-9]{8,16}$/.test(args[0]))emit({status:'invalid_arguments',usage:'ecom export <productId>'},2);
+ case 'share':simple('share-preview.mjs',args,{operation:'share',timeout:480000});break;
+  case 'export':if(args.length!==1||!/^[0-9]{8,16}$/.test(args[0]))emit({status:'invalid_arguments',usage:'ecom export <productId>'},2);
   else simple('capture.mjs',['--copy-only',args[0]],{operation:'export',timeout:180000});break;
  case 'stitch-eagle':if(!args.length||!/^[0-9]{8,16}$/.test(args[0])||args.length>5)
     emit({status:'invalid_arguments',usage:'ecom stitch-eagle <productId> [width] [--date YYYY-MM-DD] [--check]'},2);
@@ -328,7 +329,8 @@ switch(command){
   'ecom finish <productId> - verify existing archive then stitch only the finished long image',
   'ecom archive <productId> [YYYY-MM-DD] [--check] - reconcile current Eagle files, preserves original receipt',
   'ecom stitch-eagle <productId> [width] [--date YYYY-MM-DD] [--check] - read Eagle originals, stitch, import JPEGs only',
-  'ecom export <productId> - copy already verified Eagle images for OCR/stitch/export, without re-import',
+  'ecom share --dir <absolute folder> | --product <id> | --eagle-folder <folderId> | --eagle-selected [--name-order] [--check|--no-open] - verified mobile ZIP; manual upload',
+   'ecom export <productId> - copy already verified Eagle images for OCR/stitch/export, without re-import',
   'ecom list | html <productId> | ocr <productId> | ocr-install | stitch <productId> [width]',
   'ecom browser start|status'
  ],exitCodes:{0:'completed or ready',2:'invalid/failed, no automatic re-import',10:'needs action (e.g. Eagle plugin/login)'}},command==='help'?0:2);

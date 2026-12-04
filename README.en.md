@@ -45,6 +45,12 @@ node scripts/build-eagle-plugin.mjs
 
 Install the generated `release/Eagle-Detail-Preview-<version>.eagleplugin` through Eagle's supported installation interface. This is a different plugin from the official MCP Server. Select detail images/a detail folder or a stitched image, then open the preview. The same canonical `eagle-plugin/index.html` also previews authorized local folders; absolute path loading is available in the Eagle Node-enabled host, with local sorting and manual ordering. See [Eagle preview and archive guide](docs/EAGLE-ARCHIVE-PLUGIN.md). Long images are generated from verified Eagle sources with FFmpeg; JPEGs are static, original GIF/animated WebP assets remain intact.
 
+### Mobile detail sharing
+
+Run `node scripts/ecom.mjs share --dir "<absolute detail folder>"`, `share --product <productId>`, `share --eagle-folder <folderId>`, or `share --eagle-selected`. Use `--check` for preflight or `--no-open` to generate the ZIP without launching Windows Explorer and the manual hosting page. The generated ZIP contains an independent responsive index.html and original image bytes, including animations; it is verified and saved in the ignored output/mobile-share directory. The command does not upload, modify sources, or alter Eagle. Eagle source identity and live readback are required; selected folders or items must identify one unambiguous detail folder. See the user guide for limits and recovery.
+
+The project-scoped Agent Skill lives in `.agents/skills/ecom-image-capture/SKILL.md`. It routes capture, Eagle archive, stitching, OCR and mobile detail sharing to the same CLI. Native discovery depends on the host; the distributable skill does not install the project or enable automatic uploads.
+
 ## Local data and upgrades
 
 New managed Chrome installations use `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`, resolved for the current Windows user. Re-extracting newer source under a different folder can reuse that browser profile; website sessions may expire independently. Existing legacy project profiles are preserved by default. Explicit migration and custom paths are described in [local configuration](config/README.md).

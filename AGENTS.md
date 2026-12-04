@@ -2,6 +2,10 @@
 
 本文件是当前任务的入口与强制边界，不是完整开发历史。代码约束与实际回执优先；详细规则只维护在对应权威文档。不能把历史案例、命令、旧授权或另一台机器的验收当成本次执行依据。
 
+## Skill 入口
+
+项目级 Skill 源码唯一维护于 `.agents/skills/ecom-image-capture/SKILL.md`，只做意图路由并调用现有 CLI。显式名称 `ecom-image-capture`、`电商图片采集`；具体任务如商品采集、竞品详情切片、Eagle 归档、详情长图拼接、详情文案 OCR、详情页手机分享/跨网络预览均可按语义路由。宿主须能发现或加载该 Skill；未安装的宿主可直接按项目名称和目标电脑定位本文件及 CLI，不声明全局注册。不要另维护一套打包脚本。
+
 ## 按任务读取文档
 
 | 任务 | 权威入口 |
@@ -10,6 +14,7 @@
 | 采集、交付、批次及数据契约 | [PIPELINE-RULES](docs/PIPELINE-RULES.md) |
 | 失败/缺图/未知写入、锁、历史恢复 | [RECOVERY](docs/RECOVERY.md) |
 | 行业分类和文件夹迁移 | [INDUSTRY-CLASSIFICATION](docs/INDUSTRY-CLASSIFICATION.md) |
+| 详情页手机分享（公网预览包） | [USER-GUIDE](docs/USER-GUIDE.md) §5.1；使用 `ecom share`，不启动采集或导入 |
 | Eagle 归档、长图、预览插件 | [EAGLE-ARCHIVE-PLUGIN](docs/EAGLE-ARCHIVE-PLUGIN.md)、[SHARED-RUNTIME](docs/SHARED-RUNTIME.md) |
 | 浏览器/MCP 依赖 | [MCP-DEPENDENCIES](docs/MCP-DEPENDENCIES.md) |
 | Git、跨机同步、公开发行 | [GIT-COLLABORATION](docs/GIT-COLLABORATION.md)、[GITHUB-RELEASE](docs/GITHUB-RELEASE.md) |
@@ -24,6 +29,12 @@
 - 批量 `ecom batch <urls.txt|urls.json> --check|--apply`；统一精确去重引擎串行，保存原清单和逐商品证据。不同/未知 SKU、历史未决写入、未知进程和共享服务异常按契约阻断；不自动扩大隔离范围。
 - 默认 storageMode=copy 生成本地切片与离线 HTML；eagle 模式不自动复制，按需 export。两者保留索引、原回执及映射。用户显式输出路径优先，旧登记路径不自动迁移；人工 HTML 不覆盖。
 - 新商品自动创建/复用 `电商平台批量采集/<行业>/<ID>/主图|详情页`；完整原图归档后尝试 750px 长图，既有商品用 finish 检查后补处理。OCR 仅按需，长图和 OCR/HTML 结果与原图、归档分别报告。
+
+### 详情页手机分享
+
+- 用户要求手机分享、跨网络预览、详情切片打包或上传预览 ZIP 时，复用 `node scripts/ecom.mjs share --dir "<绝对路径>"` 或 `share --product <商品ID>`；已核实的 Eagle 目录 ID 可用 `share --eagle-folder <folderId>`。用户明确指定 Eagle 当前选中的详情页时使用 `share --eagle-selected`，通过官方实时选区 API 验证唯一来源；空选区或歧义停止，改用明确商品/目录 ID，不猜测。离线文件夹不依赖 Eagle 或 Chrome MCP。
+- 先用 `--check` 只读核验来源、编号、容量、格式；默认仅在唯一直属切片集合或唯一 images/detail 子目录明确且编号连续时打包。多版本、重复编号、缺号先确认，不以 `--name-order` 绕过不明确来源。
+- 打包仅复制原始字节到 `output/mobile-share/` 中的唯一 ZIP；内含根 `index.html` 与按逻辑顺序编号的 images/，保留 GIF/动画 WebP；不得修改源目录、Eagle、采集回执、插件或自动上传。成功后默认请求 Windows Explorer 选中 ZIP、打开固定 Drop 网页；`--no-open` 禁止桌面唤起。返回实际本地路径、统计及哈希校验状态；不能把进程启动回执说成桌面窗口已看到，也不能把 ZIP 生成说成已发布。
 
 ## 2. 必须保护的数据与提交规则
 

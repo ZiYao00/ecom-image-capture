@@ -8,6 +8,18 @@
 !/README.en.md
 !/LICENSE
 !/AGENTS.md
+
+# Canonical project-scoped Agent Skill (source only)
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/ecom-image-capture/
+/.agents/skills/ecom-image-capture/*
+!/.agents/skills/ecom-image-capture/SKILL.md
+!/.agents/skills/ecom-image-capture/agents/
+/.agents/skills/ecom-image-capture/agents/*
+!/.agents/skills/ecom-image-capture/agents/openai.yaml
 !/ecom.cmd
 !/install.ps1
 !/CHANGELOG.md
@@ -63,6 +75,7 @@
 !/scripts/eagle-readback.mjs
 !/scripts/eagle-reconcile.mjs
 !/scripts/html-preview.mjs
+!/scripts/share-preview.mjs
 !/scripts/lock-health-cli.mjs
 !/scripts/lock-health.mjs
 !/scripts/ocr.mjs

@@ -2,6 +2,11 @@
 
 The project uses Semantic Versioning for public tags. Version labels describe **publication readiness**, not guarantees that every Tmall page will be accessible.
 
+## Mobile detail sharing (unreleased CLI feature)
+
+- Add `ecom share` for local detail slices, verified Eagle product IDs, explicit Eagle detail folder IDs and unambiguous current Eagle selection. Strict order checking, responsive standalone HTML, stored ZIP with independent byte readback, preserved GIF/WebP and unique private output. Optional Windows desktop launch; manual upload only.
+- Project-scoped `ecom-image-capture` Skill provides explicit aliases and intent-based routes; single maintained source, separate validated Skill package, no global installation. PC2 verified local 50-slice/27-GIF ZIP and live Eagle 27-slice/12-GIF ZIP via both product and folder IDs. Explorer selected the generated ZIP; browser launch was requested, not observed. Live empty selection fails safely; nonempty native selection and new hosted mobile link remain separate acceptance items. 353/353 project tests passed before closeout; public source audit passed. No capture-engine, plugin, dependency or CLI version change.
+
 ## [Preview plugin 0.4.2] - 2026-12-04 (local UI patch)
 
 - Rename the local source section to 加载本地切片; unify all four source action labels at 14px/700 and section headings at 13px/700. Use distinct blue, green and amber gradients plus a lavender dashed drop zone; retain all preview behavior.

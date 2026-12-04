@@ -113,6 +113,24 @@ Eagle 商品预览在库切换后重新加载；本地预览独立于 Eagle 素�
 
 当前 0.4.2 的「加载本地切片」区分绿色加载路径、橙色选择文件夹及紫色虚线拖放区；蓝色「从 Eagle 加载」独立在素材库分组。四个操作标题字号一致。升级后关闭并重新打开插件窗口，原有排序、缩放和商品浏览操作保持不变。
 
+### 5.1 详情页手机分享（公网预览包）
+
+用户可对 Agent 说“把这个切片目录制作成手机分享 ZIP”或“把 Eagle 商品 <商品ID> 的详情切片打包”。从本机项目执行：
+
+```powershell
+node scripts/ecom.mjs share --dir "<绝对切片目录>" --check
+node scripts/ecom.mjs share --dir "<绝对切片目录>"
+node scripts/ecom.mjs share --product <商品ID>
+node scripts/ecom.mjs share --eagle-folder <Eagle目录ID>
+node scripts/ecom.mjs share --eagle-selected
+```
+
+本地入口不需要 Eagle、Chrome、网站登录、FFmpeg 或 OCR；仅识别 JPG/JPEG、PNG、GIF、WebP。支持直属切片、唯一的 images/ 或 detail/ 子目录；出现混合版本、重复/缺失编号或多个候选目录时停止。仅在人工已确认文件名自然排序符合设计顺序时使用 `--name-order`，不能借此混合设计版本。Eagle 商品入口依据记录、实时素材库绑定、商品映射与原始实体文件；明确目录 ID 可指定详情页目录或具有唯一详情页子目录的商品目录。当前选中入口使用官方实时 folder_get(isSelected) 与 item_get_selected；只接受可唯一识别详情页的选区，空选区、冲突或跨商品歧义停止。Eagle 不可达即停止该来源，不重新采集或导入。
+
+`--check` 不生成文件；`--no-open` 仅打包。默认输出 `output/mobile-share/<名称>-<UTC时间>-<随机后缀>.zip`，每次创建新文件。ZIP 根为 `index.html`，图片为 `images/0001.gif` 等安全编号，原图按 SHA-256 回读核验，动图不转码，网页自适应实际屏幕、无外部资源、带宽高及懒加载。ZIP 使用存储模式，避免大量已压缩图片重复压缩；与原始容量接近。失败的中间文件为 `.part`，不得上传。
+
+正常打包后请求 Windows 资源管理器定位 ZIP 并打开 https://hsk.oray.com/drop/ 。本机执行回执为 launch_requested 时仅表示操作系统进程已启动；若桌面未显示则手动打开回执 path 与网址。由用户手动拖入 ZIP、获取公网链接和验证手机 5G，托管期限和配额以平台当次提示为准。此功能不自动上传、不创建公网服务、不登录、不管理发布记录，不修改 Eagle 或现有预览插件。所有真实素材和分享包留在本机 Git 忽略目录；不要将其加入源码发行包。
+
 ## 6. 长图与文案
 
 ### 详情长图
@@ -152,6 +170,12 @@ finish 核验完整原图再拼接/回存 750px 成品。自定义宽度可用 `
 --set 写入人工锁定、尝试移动整个商品目录并同步长图标签，按真实结果复核。industry --apply 只维护业务分类，industry --sync-eagle 同步专用标签，不生成智能文件夹。分类异常不重采、不自动覆盖人工锁定。类目表、迁移与回退见[行业分类指南](INDUSTRY-CLASSIFICATION.md)。
 
 ## 8. AI Agent 使用方式
+
+项目唯一 Skill 源码：`.agents/skills/ecom-image-capture/SKILL.md`（随源码版本管理）。支持项目内 Skill 发现的 Agent 可在项目工作区选择该 Skill；其他宿主可安装由此目录打包的 `skill.zip`，或明确要求 Agent 连接目标电脑、读取本项目 AGENTS.md 后调用 CLI。项目级注册不代表已全局安装，不保证任意宿主自动触发。
+
+显式调用：`ecom-image-capture`、`电商图片采集`，不要求冒号或固定格式。泛化语义入口：采集天猫主图/详情页、批量采集竞品链接、Eagle 商品归档或缺图核查、拼接详情长图、详情页 OCR/提取文案、详情页手机预览/分享。仅讨论不执行，普通图片下载不属于此流程。
+
+手机分享推荐短语：`详情页手机分享`、`手机看详情页`、`跨网络预览`、`详情切片打包`、`GIF 预览 ZIP`。附本地绝对路径、Eagle 商品 ID/目录 ID，或明确指定当前 Eagle 选区。例如“PC2，详情页手机分享：<本地目录>”“把 Eagle 商品 <ID> 制作成手机预览分享包”“将 Eagle 当前选中的详情页打包，打开上传网页”。Agent 先 `--check`，通过后打包并定位文件、打开上传页面；用户手动上传。无明确来源或选择歧义先停止，不猜测。
 
 支持访问本机项目并执行 Windows 命令的 Agent 先读 [AGENTS.md](../AGENTS.md)，使用同一 CLI，无需额外注册作者的本地 MCP 工程。提供项目目录、完整原始链接、目标 Eagle 库、需要的存储模式和本次操作范围。
 
