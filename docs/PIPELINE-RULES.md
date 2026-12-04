@@ -25,7 +25,7 @@ node scripts/ecom.mjs capture "<完整天猫URL>" "D:\素材"     # 用户指定
 6. 已有回执时禁止新建同一商品重复入库，按错误阶段选择恢复命令；同一商品独占锁，核心工作流还受项目级 workflow/worker 互斥保护，批量串行执行。不同源码目录即使复用同一浏览器也不得并行采集；外部 Eagle GUI 不受该项目锁控制。
 7. 输出路径优先级：**命令显式路径 > `ECOM_OUTPUT_ROOT` > `config/local.json.outputRoot` > 项目 `output/`**。历史 `data/captures.json.outputDir` 固定不迁移、不可被新默认路径覆盖。
 8. 存储模式：默认 `storageMode: copy` 在 Eagle 归档后复制 `main/01.jpg`、`detail/01.gif` 等本地文件；可通过本机配置设置 `storageMode: eagle`，只保留 Eagle 原图与回执，**不再重复复制图片**。历史输出不会自动删除或迁移。
-9. `copy` 模式生成 `detail/HTML.html`，相对路径引用、离线打开、GIF 原生播放；`eagle` 模式改由 Eagle Window Plugin 的 `html3.html` 直接读取 `item.fileURL`，不生成本地图片目录或离线 HTML。拒绝覆盖人工定制 HTML，除非显式 `--force`。
+9. `copy` 模式生成 `detail/HTML.html`，相对路径引用、离线打开、GIF 原生播放；`eagle` 模式改由 Eagle Window Plugin 的 `eagle-plugin/index.html` 直接读取 `item.fileURL`，不生成本地图片目录或离线 HTML。拒绝覆盖人工定制 HTML，除非显式 `--force`。
 10. OCR 是本地 RapidOCR 的可选后处理，可使用项目隔离环境或已配置的兼容运行时，分开生成 `商品ID-主图文案.txt` 与 `商品ID-详情页文案.txt`；未经人工核对的文本不视为准确原文。
 11. 新商品在 Eagle 完整归档后**自动拼接 750px 详情长图**并验证回存；既有商品通过 `ecom finish <商品ID>` 继续。Eagle-only 首选 `ecom stitch-eagle <商品ID> [宽度] [--date YYYY-MM-DD] [--check]`：读取 Eagle 物理原图 → 哈希与顺序校验 → FFmpeg 拼接 → 仅成品 JPG 回存商品根目录 → 复验尺寸、哈希和分类。无需提前复制整套源图；原 `ecom stitch` 是本地副本兼容入口。拼接失败不改变原始采集状态。
 12. 本地图片完整、Eagle 入库完整、Eagle 文件夹归档与后处理完成度分别报告。**本地补图不能伪装成 Eagle 已验证**。

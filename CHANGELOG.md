@@ -2,6 +2,21 @@
 
 The project uses Semantic Versioning for public tags. Version labels describe **publication readiness**, not guarantees that every Tmall page will be accessible.
 
+## [Preview plugin 0.4.2] - 2026-12-04 (local UI patch)
+
+- Rename the local source section to 加载本地切片; unify all four source action labels at 14px/700 and section headings at 13px/700. Use distinct blue, green and amber gradients plus a lavender dashed drop zone; retain all preview behavior.
+- PC2 installation verified against the 0.4.2 package; 47/47 targeted tests and 15 Chromium UI checks passed. Native Eagle window acceptance remains open. CLI version remains 0.3.0; no formal release.
+
+## [Preview plugin 0.4.1] - 2026-12-04 (local UI patch)
+
+- Separate Eagle library and local slice sources; distinguish direct path loading (green), folder selection (amber), Eagle loading (blue) and drag-and-drop (neutral dashed area) with icons and spacing. Keep the existing loading and ordering logic unchanged.
+
+## [Preview plugin 0.4.0] - 2026-12-04 (local candidate)
+
+- Consolidated preview sources into `eagle-plugin/index.html`; packaging reads the canonical page directly. Retired obsolete root HTML files, updated source allowlist, tests and documentation.
+- Added Windows folder-path loading and native picker in the Eagle host, multi-interface folder/file drops, local natural/digit/reverse/manual ordering, visible error feedback and race-safe local source switching. Standalone browser mode remains user-authorized folder selection/drop only.
+- No capture-engine, storage, dependency or CLI version changes. Original images and Eagle product mappings are preserved; native host acceptance is tracked separately.
+
 ## [0.3.0] - 2026-12-04 (local candidate)
 
 - Unified normal capture, batch and zero-write navigation recovery into one exact-byte SHA-256 engine; automatic library-bound index initialization and refresh, single-intent import, explicit verified reuse of original images and finished long images. Retired the V2 new-capture path, experimental switch and old prior-isolation option; preserve historical records and compatible recovery. Require Node 24+.

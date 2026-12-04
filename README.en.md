@@ -43,7 +43,7 @@ The default `storageMode: "copy"` archives verified originals in Eagle and copie
 node scripts/build-eagle-plugin.mjs
 ```
 
-Install the generated `release/Eagle-Detail-Preview-<version>.eagleplugin` through Eagle's supported installation interface. This is a different plugin from the official MCP Server. Select detail images/a detail folder or a stitched image, then open the preview. See [Eagle preview and archive guide](docs/EAGLE-ARCHIVE-PLUGIN.md). Long images are generated from verified Eagle sources with FFmpeg; JPEGs are static, original GIF/animated WebP assets remain intact.
+Install the generated `release/Eagle-Detail-Preview-<version>.eagleplugin` through Eagle's supported installation interface. This is a different plugin from the official MCP Server. Select detail images/a detail folder or a stitched image, then open the preview. The same canonical `eagle-plugin/index.html` also previews authorized local folders; absolute path loading is available in the Eagle Node-enabled host, with local sorting and manual ordering. See [Eagle preview and archive guide](docs/EAGLE-ARCHIVE-PLUGIN.md). Long images are generated from verified Eagle sources with FFmpeg; JPEGs are static, original GIF/animated WebP assets remain intact.
 
 ## Local data and upgrades
 

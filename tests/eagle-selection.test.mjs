@@ -5,7 +5,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const source=readFileSync(join(root,'html3.html'),'utf8');
+const source=readFileSync(join(root,'eagle-plugin','index.html'),'utf8');
 const start=source.indexOf('  const eaglePattern=');
 const stop=source.indexOf('  function displayEagleItems(',start);
 assert.ok(start>0&&stop>start,'Eagle helper block available');

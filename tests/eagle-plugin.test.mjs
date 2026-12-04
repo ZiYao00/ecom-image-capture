@@ -1,26 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,mkdirSync,mkdtempSync,copyFileSync,rmSync} from 'node:fs';
+import {readFileSync,mkdirSync,mkdtempSync,copyFileSync,rmSync,writeFileSync,unlinkSync,rmdirSync,existsSync} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+const nodeRequire=createRequire(import.meta.url);
 import {Script} from 'node:vm';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-test('source html3 and packaged Eagle window plugin have the same page and parseable JavaScript',()=>{
-  const html=readFileSync(join(root,'html3.html'),'utf8');
-  const packaged=readFileSync(join(root,'eagle-plugin','index.html'),'utf8');
-  assert.equal(html,packaged);
+test('canonical plugin page is self-contained and has parseable JavaScript',()=>{
+  const html=readFileSync(join(root,'eagle-plugin','index.html'),'utf8');
   assert.match(html,/id="eagle-load"/);
   assert.match(html,/function chooseEagleDetailItems\(/);
   assert.match(html,/fileURL/);
   const script=html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(script);
-  assert.doesNotThrow(()=>new Script(script[1],{filename:'html3-inline.js'}));
+  assert.doesNotThrow(()=>new Script(script[1],{filename:'eagle-plugin-inline.js'}));
 });
 test('manifest is valid for a resizable standalone Eagle window',()=>{
   const m=JSON.parse(readFileSync(join(root,'eagle-plugin','manifest.json'),'utf8'));
   assert.equal(m.main.url,'index.html');
+  assert.equal(m.id,'ECOMPREVIEW26');
   assert.equal(m.platform,'win');
   assert.equal(m.main.resizable,true);
   assert.ok(m.main.width>=900&&m.main.height>=650);
@@ -32,7 +33,7 @@ test('Eagle plugin builds and validates from a clean source tree, without preexi
     mkdirSync(join(isolated,'scripts'),{recursive:true});
     mkdirSync(join(isolated,'eagle-plugin'),{recursive:true});
     copyFileSync(join(root,'scripts','build-eagle-plugin.mjs'),join(isolated,'scripts','build-eagle-plugin.mjs'));
-    copyFileSync(join(root,'html3.html'),join(isolated,'html3.html'));
+    copyFileSync(join(root,'eagle-plugin','index.html'),join(isolated,'eagle-plugin','index.html'));
     copyFileSync(join(root,'eagle-plugin','manifest.json'),join(isolated,'eagle-plugin','manifest.json'));
     const build=spawnSync(process.execPath,[join(isolated,'scripts','build-eagle-plugin.mjs')],
       {encoding:'utf8',timeout:20000,windowsHide:true});
@@ -82,8 +83,8 @@ test('dense read-only delivery preview is accepted by the unchanged V1 plugin pa
 
 
 // Exercise the actual self-contained script, not a second navigation implementation.
-function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true,dropPaths=false,modernPaths=false}={}){
-  const html=readFileSync(join(root,'html3.html'),'utf8'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+function navigationHarness({selection='long',missing=[],broken=[],delay=null,locationAPI=true,showAPI=true,dropPaths=false,modernPaths=false,nativeFs=false,fsOverride=null,standalone=false}={}){
+  const html=readFileSync(join(root,'eagle-plugin','index.html'),'utf8'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   class Element{
     constructor(){this.children=[];this.listeners=new Map();this.styles=new Map();this.style={setProperty:(k,v)=>this.styles.set(k,v)};this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.classList={add(){},remove(){}};}
     addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,[]);this.listeners.get(type).push(fn);}
@@ -100,7 +101,7 @@ function navigationHarness({selection='long',missing=[],broken=[],delay=null,loc
   }
   const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
   get('zoom-slider').value='100';get('images').hidden=true;get('browse-nav').hidden=true;
-  const document=new Element();document.getElementById=get;document.querySelectorAll=()=>[];
+  const document=new Element();document.getElementById=get;document.querySelectorAll=()=>[get('test-folder-button')];
   document.createElement=()=>new Element();document.createDocumentFragment=()=>Object.assign(new Element(),{fragment:true});
   document.body=new Element();
   const pids=['1234567890123','1234567890124','1234567890125','1234567890126'];
@@ -137,14 +138,19 @@ function navigationHarness({selection='long',missing=[],broken=[],delay=null,loc
     onPluginCreate(){},onPluginRun(fn){state.rerun=fn},onLibraryChanged(fn){state.libraryChanged=fn}};
   if(locationAPI)api.folder.open=async id=>{state.opens.push(id);if(state.openDelay)await state.openDelay(id);if(state.openFault)throw Error('open fault');if(state.confirmSelection)state.folders=[roots.get(id)];};
   if(showAPI)api.app.show=async()=>{state.shows++;if(state.showFault)throw Error('show fault');return state.showResult};
-  const window=new Element();Object.assign(window,{eagle:api,innerWidth:1160,scrollY:0,getComputedStyle:()=>({paddingLeft:'24px',paddingRight:'24px'}),scrollTo(x,y){state.scrolls++;this.scrollY=y;}});
+  const window=new Element();Object.assign(window,{eagle:standalone?undefined:api,innerWidth:1160,scrollY:0,getComputedStyle:()=>({paddingLeft:'24px',paddingRight:'24px'}),scrollTo(x,y){state.scrolls++;this.scrollY=y;}});
   const stage=get('preview-stage'),phone=get('phone');stage.clientWidth=800;stage.scrollLeft=0;
   Object.defineProperty(phone,'offsetWidth',{get(){return (parseFloat(phone.styles.get('--screen-width'))||390)+14}});
   Object.defineProperty(stage,'scrollWidth',{get(){return Math.max(stage.clientWidth,phone.offsetWidth+48)}});
   class FixtureURL extends URL{static createObjectURL(file){return 'blob:fixture/'+file.name;}static revokeObjectURL(){}}
   const globals={document,window,URL:FixtureURL,Intl,console,setTimeout:(fn)=>setImmediate(fn)};
-  if(modernPaths)globals.require=id=>{assert.equal(id,'electron');return {webUtils:{getPathForFile:file=>file.modernPath||''}};};
-  new Script(script,{filename:'html3-inline.js'}).runInNewContext(globals);
+  if(nativeFs||modernPaths)globals.require=id=>{
+    if(id==='electron')return {webUtils:{getPathForFile:file=>file.modernPath||''}};
+    if(nativeFs&&id==='fs'&&fsOverride)return {promises:fsOverride};
+    if(nativeFs)return nodeRequire(id);
+    throw Error('module not exposed');
+  };
+  new Script(script,{filename:'eagle-plugin-inline.js'}).runInNewContext(globals);
   const tick=()=>new Promise(r=>setImmediate(r));
   async function waitFor(predicate,label){for(let i=0;i<100;i++){if(predicate())return;await tick();}throw Error('Timed out: '+label);}
   const title=()=>get('page-title').textContent,position=()=>get('browse-position').textContent,imgs=()=>get('images').children.map(f=>f.children[0]);
@@ -440,4 +446,105 @@ test('directory drop still reads only direct children, with no Eagle lookup',asy
   await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir}]);
   assert.equal(h.imgs().length,1);assert.match(h.imgs()[0].src,/direct.jpg$/);
   assert.equal(h.get('browse-nav').hidden,true);assert.equal(h.state.itemReads.length,0);
+});
+
+const localNames=h=>h.imgs().map(img=>img.alt.replace(/^详情图 \d+：/,''));
+async function changeOrder(h,mode){const input=h.get('order-mode');input.value=mode;await input.fire('change');}
+test('local natural, first/last digit, reverse and manual ordering never alter source names or Eagle ordering',async()=>{
+  const h=navigationHarness();await h.ready();
+  const files=['Z_01_9.gif','A_10_2.jpg','M_02_10.png','N_02_2.webp','unlabeled.bmp'].map(name=>({name}));
+  await h.drop(files);assert.equal(h.get('local-sort').hidden,false);
+  assert.deepEqual(localNames(h),['A_10_2.jpg','M_02_10.png','N_02_2.webp','unlabeled.bmp','Z_01_9.gif']);
+  const imageNodes=h.imgs();
+  await changeOrder(h,'first');
+  assert.deepEqual(localNames(h),['Z_01_9.gif','M_02_10.png','N_02_2.webp','A_10_2.jpg','unlabeled.bmp']);
+  assert.match(h.get('order-hint').textContent,/无数字.*重复/);
+  await changeOrder(h,'last');
+  assert.deepEqual(localNames(h),['A_10_2.jpg','N_02_2.webp','Z_01_9.gif','M_02_10.png','unlabeled.bmp']);
+  assert.ok(h.imgs().every(img=>imageNodes.includes(img)),'reordering reuses image elements');
+  await h.get('order-list').children[1].children[2].click();
+  assert.equal(h.get('order-mode').value,'manual');
+  assert.equal(localNames(h)[0],'N_02_2.webp');
+  const list=h.get('order-list').children;
+  const data={types:[],setData(k,v){this.types.push(k);this[k]=v},getData(k){return this[k]}};
+  await list[0].fire('dragstart',{dataTransfer:data});
+  await list[3].fire('drop',{dataTransfer:data,preventDefault(){},stopPropagation(){}});
+  assert.equal(localNames(h)[3],'N_02_2.webp');
+  await changeOrder(h,'reverse');
+  assert.deepEqual(localNames(h),['Z_01_9.gif','unlabeled.bmp','N_02_2.webp','M_02_10.png','A_10_2.jpg']);
+  await h.get('eagle-load').click();await h.ready();
+  assert.equal(h.get('local-sort').hidden,true);
+  assert.equal(h.imgs().length,2);
+  assert.deepEqual(files.map(x=>x.name),['Z_01_9.gif','A_10_2.jpg','M_02_10.png','N_02_2.webp','unlabeled.bmp']);
+});
+test('standalone directory handle fallback reads only direct children and requests handle synchronously',async()=>{
+  const h=navigationHarness({standalone:true});assert.equal(h.get('local-path-panel').hidden,true);
+  const f={name:'10.gif'},g={name:'2.jpg'};
+  let called=0;
+  const handle={kind:'directory',name:'授权目录',async *values(){
+    yield {kind:'file',getFile:async()=>f};
+    yield {kind:'directory',name:'nested',values(){throw Error('recursive scan')}};
+    yield {kind:'file',getFile:async()=>g};
+  }};
+  const dropped=h.drop([],[{kind:'file',webkitGetAsEntry:()=>null,getAsFileSystemHandle(){called++;return Promise.resolve(handle)}}]);
+  assert.equal(called,1);await dropped;
+  assert.deepEqual(localNames(h),['2.jpg','10.gif']);assert.match(h.title(),/授权目录/);
+});
+test('directory entry failure can fall back to handle; empty or failed drops retain previous preview with feedback',async()=>{
+  const h=navigationHarness({standalone:true});await h.drop([{name:'prior.gif'}]);
+  const dir={isDirectory:true,name:'broken',createReader(){return {readEntries(ok,fail){fail(Error('denied'))}}}};
+  const handle={kind:'directory',name:'fallback',async *values(){yield {kind:'file',getFile:async()=>({name:'ok.png'})}}};
+  await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir,getAsFileSystemHandle:async()=>handle}]);
+  assert.deepEqual(localNames(h),['ok.png']);
+  await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir}]);assert.match(h.get('load-status').textContent,/拖入未完成.*保留当前画面/);
+  await h.drop([{name:'readme.txt'}]);assert.match(h.get('load-status').textContent,/没有发现.*保留当前画面/);
+  assert.deepEqual(localNames(h),['ok.png']);
+});
+test('mixed directories or directory with loose files is rejected instead of silently dropping content',async()=>{
+  const h=navigationHarness({standalone:true});await h.drop([{name:'prior.gif'}]);
+  const dir={isDirectory:true,name:'dir',createReader(){throw Error('must not enumerate')}};
+  await h.drop([],[{kind:'file',webkitGetAsEntry:()=>dir},{kind:'file',webkitGetAsEntry:()=>dir}]);
+  assert.match(h.get('load-status').textContent,/一次拖入一个文件夹/);assert.deepEqual(localNames(h),['prior.gif']);
+});
+test('native Windows path and Explorer path-only drop enumerate direct real files, handle quotes, Unicode and special characters', {skip:process.platform!=='win32'},async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'Ecom 切片 ')),sub=join(dir,'nested');
+  const names=['Z_01_9.gif','A_10_2.jpg','M_02_10 #中文.png','readme.txt'];
+  const bodies=['GIF89a','jpegfixture','pngfixture','text'];
+  mkdirSync(sub);writeFileSync(join(sub,'nested.png'),'nested');
+  names.forEach((name,i)=>writeFileSync(join(dir,name),bodies[i]));
+  try{
+    const h=navigationHarness({nativeFs:true});await h.ready();assert.equal(h.get('local-path-panel').hidden,false);
+    h.get('local-path').value='"'+dir+'"';await h.get('local-path-load').click();
+    assert.deepEqual(localNames(h),['A_10_2.jpg','M_02_10 #中文.png','Z_01_9.gif']);
+    assert.equal(h.get('local-path').value,dir);
+    assert.equal(fileURLToPath(h.imgs()[1].src),join(dir,names[2]));
+    assert.match(h.get('load-status').textContent,/跳过 2 项/);
+    h.get('local-path').value='relative\\nope';await h.get('local-path-load').click();
+    assert.match(h.get('load-status').textContent,/绝对文件夹路径.*保留当前画面/);
+    h.get('local-path').value=join(dir,'missing');await h.get('local-path-load').click();
+    assert.match(h.get('load-status').textContent,/文件夹读取失败.*保留当前画面/);
+    await h.drop([{name:'folder',path:dir}]);assert.equal(h.get('local-path').value,dir);assert.equal(h.imgs().length,3);
+    await h.drop([{name:'folder',modernPath:dir}]);assert.equal(h.imgs().length,3);
+    h.api.dialog={showOpenDialog:async options=>{assert.deepEqual(Array.from(options.properties),['openDirectory']);return {canceled:false,filePaths:[dir]}}};
+    await h.get('test-folder-button').click();assert.equal(h.imgs().length,3);
+    h.api.dialog.showOpenDialog=async()=>({canceled:true,filePaths:[]});
+    await h.get('test-folder-button').click();assert.equal(h.imgs().length,3);
+    names.forEach((name,i)=>assert.equal(readFileSync(join(dir,name),'utf8'),bodies[i]));
+    assert.equal(readFileSync(join(sub,'nested.png'),'utf8'),'nested');
+  }finally{
+    for(const name of names)unlinkSync(join(dir,name));
+    unlinkSync(join(sub,'nested.png'));rmdirSync(sub);rmdirSync(dir);
+  }
+});
+test('newer local folder request beats delayed native result; library switch does not erase local preview',async()=>{
+  let release;
+  const fakeFs={readdir:()=>new Promise(r=>{release=r}),stat:async()=>({isDirectory:()=>false})};
+  const h=navigationHarness({nativeFs:true,fsOverride:fakeFs});await h.ready();
+  h.get('local-path').value='C:\\Slow';const pending=h.get('local-path-load').click();
+  await h.waitFor(()=>!!release,'native readdir started');
+  await h.drop([{name:'new.jpg'}]);
+  release([{isFile:()=>true,name:'old.jpg'}]);await pending;
+  assert.deepEqual(localNames(h),['new.jpg']);
+  h.state.libraryPath='D:\\Another.library';h.state.libraryChanged();
+  assert.deepEqual(localNames(h),['new.jpg']);assert.equal(h.get('local-sort').hidden,false);
 });

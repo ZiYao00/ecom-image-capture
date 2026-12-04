@@ -86,7 +86,7 @@ Eagle 实体分类：
 node scripts/build-eagle-plugin.mjs
 ```
 
-生成 `release/Eagle-Detail-Preview-<插件版本>.eagleplugin`，通过 Eagle 正常安装入口安装。选中详情目录/切片或长图后打开插件，可连续浏览、缩放、定位；外部文件拖入支持离线预览。[插件操作及兼容边界](docs/EAGLE-ARCHIVE-PLUGIN.md)另有说明。此插件不同于 Eagle 官方 MCP Server，二者用途不同。
+生成 `release/Eagle-Detail-Preview-<插件版本>.eagleplugin`，通过 Eagle 正常安装入口安装。选中详情目录/切片或长图后打开插件，可连续浏览、缩放、定位；外部文件夹或图片支持本地预览、路径读取（Eagle 原生窗口）及手动排序。唯一源码/浏览器预览入口为 `eagle-plugin/index.html`。[插件操作及兼容边界](docs/EAGLE-ARCHIVE-PLUGIN.md)另有说明。此插件不同于 Eagle 官方 MCP Server，二者用途不同。
 
 ## 文档导航
 

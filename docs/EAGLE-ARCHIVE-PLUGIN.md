@@ -30,7 +30,7 @@
 - `node scripts/ecom.mjs reconcile-reused <商品ID> --check|--apply`：对历史商品中可证明复用的图片位置建立映射，**零次 item_add**。只保存本机 `data/product-maps/<ID>.json`，不改变原图文件和初次失败回执。
 - `node scripts/ecom.mjs map-eagle <商品ID> --check|--apply`：从完整的 Eagle 原图现状生成/核验商品级映射，并将紧凑顺序信息写入「主图」「详情页」文件夹 `description`。如果文件夹已有其它文字说明，原文保留。重复运行应幂等。
 - 同一 Eagle itemId 可以在不同商品的 `详情页` 目录里共享。映射描述仅保存逻辑序号和原始 ID，不复制图片，也不重命名全局素材。新采集自动处理可唯一核验的复用；无法唯一确认时保留待核验，而非继续导入重复副本。
-- 插件的 `html3.html` 与 `eagle-plugin/index.html` 源码由 `node scripts/build-eagle-plugin.mjs` 同步；项目 Chrome + Eagle 实物联合预览测试不等于已经安装到 Eagle 原生窗口。PC1 更新主线后需要对本机库与插件分别验收。
+- 插件仅维护 `eagle-plugin/index.html`，由 `node scripts/build-eagle-plugin.mjs` 直接打包；项目 Chrome + Eagle 实物联合预览测试不等于已经安装到 Eagle 原生窗口。PC1 更新主线后需要对本机库与插件分别验收。
 
 ## 2. 两种本地存储模式
 
@@ -50,9 +50,9 @@ PC1 已用独立 Eagle QA 商品实测，PC2 已用完整 50 张真实商品详�
 
 `ecom stitch-eagle <商品ID> --check` 先确认 Eagle 当前分类、连续编号、物理文件与 SHA-256；执行时保留 `data/stitch-eagle/` 下可追溯的成品与提交状态，向商品 ID 根目录导入长图并回读。若目标已经存在、发生同名或出现不确定提交状态，则停止自动重复写入。原始详情切片不更改；本地 `ecom stitch` 作为独立图片副本的兼容入口。
 
-## 4. html3.html / Eagle 窗口插件
+## 4. Eagle 窗口插件 / 独立预览
 
-`html3.html` 是统一 UI 源码，保留普通文件夹选择、拖入、手机连续预览和缩放。运行在 Eagle 插件窗口时，额外显示「从 Eagle 加载」。
+`eagle-plugin/index.html` 是唯一 UI 源码和独立预览入口，保留普通文件夹选择、拖入、手机连续预览和缩放。运行在 Eagle 插件窗口时，额外显示「从 Eagle 加载」。
 
 使用官方 `eagle.folder.getSelected()`、`eagle.folder.getById()`、`eagle.item.get()` 和 `item.fileURL`；优先读取「详情页」文件夹 description 中的商品级序号→itemId 映射（其他原有描述保留），按逻辑序号预览，包括同一 itemId 多位置复用；未映射的旧目录继续按 `Tmall-<商品ID>-detail-001` / `Taobao-<商品ID>-detail-001` 文件名兼容排序。读取文件不会复制、覆盖 Eagle 原始图片。
 
@@ -62,12 +62,7 @@ PC1 已用独立 Eagle QA 商品实测，PC2 已用完整 50 张真实商品详�
 node scripts/build-eagle-plugin.mjs
 ```
 
-生成：
-
-- `eagle-plugin/manifest.json`
-- `eagle-plugin/index.html`
-- `eagle-plugin/logo.png`
-- `release/Eagle-Detail-Preview-<manifest.version>.eagleplugin`（当前开发候选为 0.3.0，旧版保留）
+从 `eagle-plugin/manifest.json`、`eagle-plugin/index.html` 和图标直接构建 `release/Eagle-Detail-Preview-<manifest.version>.eagleplugin`，不复制或覆盖 HTML 源码；保留历史安装包。
 
 **V0.1.2 的 PC1 Eagle 4.0 原生实测**：通过 Eagle「插件 → 开发者选项 → 导入本地项目」选择 `eagle-plugin` 文件夹注册，插件会出现于「开发」分类。已验证 3/3 张详情图片读取、原生弹窗、100%→150% 缩放。**仅复制文件到插件目录，在运行中的 Eagle 不一定完成注册**；或者用 Eagle 的安装/打包功能安装 `.eagleplugin`。仅开发测试时可将插件文件夹置于当前 Windows 用户 `%APPDATA%\\Eagle\\Plugins\\ECOMPREVIEW26`，需根据 Eagle 当前版本重新加载/重启后才可能出现在插件菜单。
 
@@ -107,6 +102,23 @@ PC2 使用真实库中同一行业的5个相邻商品，项目 Chrome 内模拟 
 - 「居中」仅恢复横向位置，不改变缩放或纵向浏览进度；「重置缩放」独立恢复 100%。同类目翻页仍归顶，保留缩放与横向位置。手柄聚焦时 ←/→ 微调横向位置、Home 居中，不触发商品翻页；其他普通方向键行为不变。
 - 700px Eagle 最小窗口保持双栏，更窄的普通浏览器采用单栏。保持普通文件拖入与画布内部拖动相互独立；取消、失焦、改变尺寸均结束当前拖动。预留滚动条宽度，防止长图载入时首次拖动跳位。
 - 构建、自动回归和独立 Chromium 实际指针拖动已通过；0.3.0 早期安装记录并不证明最终候选 HTML 与当前安装一致。本轮确认本地插件包 manifest、logo、HTML 三个成员与复查基线源码一致，原生安装内容及拖动、翻页、共享长图验收仍须单独验证。不得将浏览器模拟 Plugin API 当作原生验证。
+
+### V0.4.0 候选：本地文件夹与唯一预览入口
+
+- 唯一维护入口为 `eagle-plugin/index.html`，根目录的两份历史预览 HTML 已退役；构建直接读取正式入口，不生成或同步第二份 HTML。商品导出的 `detail/HTML.html` 是独立交付物，不属于插件源码。
+- Eagle 窗口支持粘贴 Windows 绝对路径并回车/点击「加载路径」，兼容资源管理器复制的带双引号路径、中文、空格与 UNC 目录。仅枚举直属图片，不递归、不导入、不修改原文件。选择文件夹优先使用 Eagle 官方原生目录对话框。
+- 拖放兼容原生路径、FileSystemEntry、FileSystemHandle 与普通 File 列表；在 drop 事件同步获取拖放句柄。一次只接受一个目录或一组文件。无有效图片、权限/路径异常及不支持的拖放均显示反馈；失败保留现有画面，不恢复无法核验的 Eagle 定位身份。
+- 本地预览支持名称自然顺序、首组/末组数字、名称倒序、手动拖拽/上下移动；列表可折叠，点击名称定位图片。默认自然排序，数字缺失或重复明确提示；排序仅影响本次预览，不重命名文件。Eagle 的商品映射与长图分段顺序不受本地排序设置影响。
+- 普通浏览器打开同一个 HTML 时不具备任意路径的目录访问权，隐藏原生路径输入，仅使用文件夹授权选择、拖放；不修改浏览器安全设置、不增加 EXE/CMD、后台服务或依赖。
+- 异步读取使用请求 token 防止旧响应覆盖；本地预览与 Eagle 商品上下文隔离，保持 GIF 原始格式，图片懒加载并在切换时释放 Blob URL。原生窗口安装与真实资源管理器拖放必须独立验证，自动测试/Chromium 验证不冒充原生宿主验收。
+- 回退：保留 `release/Eagle-Detail-Preview-0.3.0.eagleplugin`，通过正常安装入口回退，不重采商品或修改库。
+
+### V0.4.1–V0.4.2：加载入口视觉统一
+
+- 当前候选版本以 `eagle-plugin/manifest.json` 为准，0.4.2 保持插件 ID、0.4.0 的本地加载及排序逻辑不变。
+- 「Eagle 素材库」与「加载本地切片」为两组等字号（13px/700）标题；四个操作标题统一 14px/700。蓝色渐变表示从 Eagle 加载，绿色渐变表示加载路径，橙色渐变表示选择文件夹，浅紫色渐变虚线框表示拖入文件夹或图片。三个可点击主操作统一 42px 最小高度，拖放区域独立；不通过颜色单独传达功能。
+- PC2 已通过官方安装流程升级至 0.4.2，安装的 manifest、HTML 和 logo 与对应安装包一致。47 项专项回归、独立 Chromium 15 项界面检查通过（含四个实际计算字号、渐变、布局及原有预览交互）。浏览器测试包含模拟 Eagle API 和仅为界面检查显示的路径面板，不等同原生文件访问。
+- 现场验收仍需在 Eagle 原生窗口实际完成路径输入、资源管理器拖入、切片顺序/动图以及旧有翻页与定位。关闭并重新打开预览窗口使新版生效。保留 0.4.1、0.4.0 及 0.3.0 历史包供回退；不重采或更改素材库。
 
 ## 5. 验收标准
 

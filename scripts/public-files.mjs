@@ -8,7 +8,7 @@ export const publicStatic = [
   'CHANGELOG.md','CONTRIBUTING.md','SECURITY.md',
   '.github/workflows/ci.yml','.github/ISSUE_TEMPLATE/bug_report.md',
   'package.json','package-lock.json','requirements-ocr.txt',
-  'html3.html','eagle-plugin/manifest.json','eagle-plugin/index.html','eagle-plugin/logo.png',
+  'eagle-plugin/manifest.json','eagle-plugin/index.html','eagle-plugin/logo.png',
   'config/local.example.json','config/README.md',
   'docs/PIPELINE-RULES.md','docs/INDUSTRY-CLASSIFICATION.md','docs/RECOVERY.md','docs/INSTALL-WINDOWS.md','docs/USER-GUIDE.md',
   'docs/MCP-DEPENDENCIES.md','docs/GITHUB-RELEASE.md','docs/GIT-COLLABORATION.md',
