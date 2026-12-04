@@ -2,13 +2,13 @@
 
 [中文 README](README.md) · [Windows setup](docs/INSTALL-WINDOWS.md) · [User guide (Chinese)](docs/USER-GUIDE.md)
 
-A Windows-first command-line tool for supported Tmall product pages. It uses an installed Google Chrome, project-local Chrome DevTools MCP, and the official Eagle MCP Server plugin to capture, archive, and verify main and detail images. It preserves original animation files, supports industry folders, serial batch capture, detail-long JPEGs, an Eagle preview plugin, and optional OCR.
+A Windows-first command-line tool for supported Tmall product pages. It uses an installed Google Chrome, project-local Chrome DevTools MCP, the official Eagle MCP Server plugin, and Eagle's local Web API to capture, archive, and verify main and detail images. It preserves original animation files, supports industry folders, serial batch capture, detail-long JPEGs, an Eagle preview plugin, and optional OCR.
 
 **Release status:** public beta candidate. The CLI version is in [package.json](package.json); the separate Eagle preview plugin version is in [manifest.json](eagle-plugin/manifest.json). Source branches and local packages are not formal GitHub Releases. Only supported HTTPS `detail.tmall.com/item.htm` URLs are accepted by the normal capture CLI.
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) 20.19+; Node 22/24 are CI targets. Experimental V3 and the unified historical-recovery workflow require Node 24+.
+- [Node.js](https://nodejs.org/) 24+; the unified capture, fingerprint index and historical-recovery workflow require Node 24+. Windows CI targets Node 24.
 - [Google Chrome](https://www.google.com/chrome/) desktop application.
 - Eagle 4.0 Build 12+ and the official [MCP Server plugin](https://community-cn.eagle.cool/plugin/mcp-server), enabled in your own asset library.
 - Optional FFmpeg and FFprobe for automatic or manual long-image stitching; optional Python OCR for text extraction.
@@ -33,7 +33,7 @@ Setup installs the pinned project-local dependency when necessary, initializes m
 
 Replace the placeholder with the full original URL, including its parameters. A ready environment does not establish site login or successful capture.
 
-To scan without Eagle import use `scan`. A UTF-8 text file with one URL per line or a JSON array of URL strings can be checked with `batch "urls.txt" --check`, then executed serially using `--apply`. Never replay a failed or uncertain import.
+To scan without Eagle import use `scan`. A UTF-8 text file with one URL per line or a JSON array of URL strings can be checked with `batch "urls.txt" --check`, then executed serially using `--apply`. Version 0.3.0 uses one exact-byte SHA-256 engine for both single and serial batch capture. The active library's local fingerprint index is initialized or incrementally refreshed before importing; verified existing assets are reused instead of uploaded again. Never replay a failed or uncertain import.
 
 ## Output and preview
 
@@ -58,4 +58,4 @@ Source updates do not synchronize product history, Eagle item IDs, or libraries.
 - [Agent instructions](AGENTS.md), [pipeline rules](docs/PIPELINE-RULES.md), [recovery](docs/RECOVERY.md)
 - [Contributing](CONTRIBUTING.md), [Git collaboration](docs/GIT-COLLABORATION.md), [release gates](docs/GITHUB-RELEASE.md), [changelog](CHANGELOG.md), [security](SECURITY.md)
 
-Normal capture remains V2. V3 and browser-response delivery are opt-in experimental features; a successful local test does not enable them by default. Do not change a real asset library or delete historical receipts to resolve an uncertain import.
+Normal capture and batch share the unified engine. Legacy V2/V3 receipt identifiers remain compatible for evidence-driven recovery, not engine selection. The old experimental setting no longer chooses an engine; browser-response acquisition is available only as a read-only diagnostic. The local 0.3.0 candidate is not a stable public release. Do not change a real asset library or delete historical receipts to resolve an uncertain import.
