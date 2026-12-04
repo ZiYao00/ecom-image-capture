@@ -93,6 +93,8 @@ node scripts/build-eagle-plugin.mjs
 
 项目内 Skill：`.agents/skills/ecom-image-capture/SKILL.md`，统一路由商品采集、Eagle、拼接、OCR 与详情页手机分享。显式名称 `ecom-image-capture` 或 `电商图片采集`；也可按自然语言调用。具体触发示例、安装边界见[用户手册 §8](docs/USER-GUIDE.md)。
 
+Skill 按六大能力域路由，并通过 `tests/skill-capabilities.test.mjs` 检查实际 CLI 与能力索引一致性。多平台已有素材处理与商品 URL 直接采集分开登记；网页端版本使用已授权的 Windows 连接，不能用云端替代本机。
+
 ## 文档导航
 
 | 阅读对象 | 文档 |

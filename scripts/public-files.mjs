@@ -6,6 +6,7 @@ export const publicStatic = [
   '.gitignore','README.md','README.en.md','LICENSE','AGENTS.md',
   'ecom.cmd','install.ps1',
   '.agents/skills/ecom-image-capture/SKILL.md','.agents/skills/ecom-image-capture/agents/openai.yaml',
+  '.agents/skills/ecom-image-capture/references/capabilities.json','.agents/skills/ecom-image-capture/references/operation-guide.md',
   'CHANGELOG.md','CONTRIBUTING.md','SECURITY.md',
   '.github/workflows/ci.yml','.github/ISSUE_TEMPLATE/bug_report.md',
   'package.json','package-lock.json','requirements-ocr.txt',

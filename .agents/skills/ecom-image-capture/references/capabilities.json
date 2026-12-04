@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 1,
+  "scope": "Current public CLI dispatcher and user-facing helper/GUI/maintenance entrypoints; not every internal implementation file.",
+  "domains": [
+    "capture",
+    "assets",
+    "processing",
+    "preview",
+    "quality",
+    "maintenance"
+  ],
+  "platforms": {
+    "tmall-url": {
+      "source": "live-product-url",
+      "verifiedRoute": "https://detail.tmall.com/item.htm?id=<8-16 decimal digits>",
+      "taobao": "Only if actual URL matches supported Tmall route; item.taobao.com not accepted by current CLI",
+      "jd": "Not accepted by current CLI",
+      "other": "Do not claim support; inspect actual URL gate in target checkout",
+      "evidence": [
+        "scripts/ecom.mjs",
+        "scripts/capture-store.mjs"
+      ]
+    },
+    "local-or-eagle": {
+      "source": "existing images / verified Eagle detail data",
+      "tmall": "local slices supported",
+      "taobao": "local slices supported",
+      "jd": "local slices supported",
+      "other": "platform-independent local formats; Eagle product/folder selection requires actual supported mapping and source proof",
+      "evidence": [
+        "scripts/share-preview.mjs",
+        "eagle-plugin/index.html"
+      ]
+    },
+    "existing": {
+      "source": "existing registered product, verified Eagle assets or documented local product files",
+      "scope": "Use actual product identity, storage mode and entrypoint; no new URL-platform claim"
+    },
+    "none": {
+      "source": "project / environment",
+      "scope": "No product-platform assertion"
+    }
+  },
+  "commands": [
+    {
+      "command": "capture",
+      "domain": "capture",
+      "status": "routine",
+      "intent": "采集商品链接、下载主图详情图",
+      "platform": "tmall-url",
+      "input": "完整原始支持URL；新商品",
+      "entry": "capture \"<full original URL>\"",
+      "permissions": "先 doctor、检查登记与原回执；仅已授权新采集；已有/未决任务转核验恢复",
+      "documentation": "docs/PIPELINE-RULES.md"
+    },
+    {
+      "command": "batch",
+      "domain": "capture",
+      "status": "routine",
+      "intent": "批量采集竞品、商品链接清单",
+      "platform": "tmall-url",
+      "input": "UTF-8 TXT/JSON 原始URL清单",
+      "entry": "batch <file> --check|--apply",
+      "permissions": "先 --check；授权后同一清单 --apply；保留SKU和历史保护；串行",
+      "documentation": "docs/PIPELINE-RULES.md"
+    },
+    {
+      "command": "scan",
+      "domain": "capture",
+      "status": "routine",
+      "intent": "扫描商品、不入库",
+      "platform": "tmall-url",
+      "input": "完整原始支持URL",
+      "entry": "scan \"<full original URL>\"",
+      "permissions": "只读Eagle；可启动浏览器并导航，不调用导入",
+      "documentation": "docs/PIPELINE-RULES.md"
+    },
+    {
+      "command": "batch-status",
+      "domain": "capture",
+      "status": "routine",
+      "intent": "采集到哪了、批次状态",
+      "platform": "existing",
+      "input": "已有批次或日志名",
+      "entry": "batch-status [journal basename]",
+      "permissions": "只读日志与锁；未知状态不重启",
+      "documentation": "docs/PIPELINE-RULES.md"
+    },
+    {
+      "command": "list",
+      "domain": "assets",
+      "status": "routine",
+      "intent": "查询已采集商品列表",
+      "platform": "existing",
+      "input": "登记记录",
+      "entry": "list",
+      "permissions": "只读",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "archive",
+      "domain": "assets",
+      "status": "guarded",
+      "intent": "检查商品归档、修正归档",
+      "platform": "existing",
+      "input": "商品ID、可选日期",
+      "entry": "archive <ID> [YYYY-MM-DD] --check",
+      "permissions": "先 --check；无 --check 可能更新归档，须明确授权",
+      "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
+    },
+    {
+      "command": "export",
+      "domain": "assets",
+      "status": "routine",
+      "intent": "导出原图、复制Eagle素材",
+      "platform": "existing",
+      "input": "已验证商品ID",
+      "entry": "export <ID>",
+      "permissions": "本地复制；不再采集或入库",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "industry",
+      "domain": "assets",
+      "status": "guarded",
+      "intent": "行业分类、人工更正、同步行业标签、分类列表",
+      "platform": "existing",
+      "input": "商品ID或明确范围、行业代码",
+      "entry": "industry --check [ID]; --list [code]; --apply [ID]; --set ID industry subcategory; --sync-eagle [ID]",
+      "permissions": "先检查/列表；写入、迁移、标签修改须对应授权；不得从单商品扩展全库",
+      "documentation": "docs/INDUSTRY-CLASSIFICATION.md"
+    },
+    {
+      "command": "industry-folders",
+      "domain": "assets",
+      "status": "maintenance",
+      "intent": "行业目录迁移、回退商品目录",
+      "platform": "existing",
+      "input": "已验证商品ID、范围及快照",
+      "entry": "industry-folders --check [ID]; --apply ID|--all; --rollback ID [--apply]",
+      "permissions": "单独授权移动/全量/回退；只读预检，保留ID和关联",
+      "documentation": "docs/INDUSTRY-CLASSIFICATION.md"
+    },
+    {
+      "command": "migrate-eagle",
+      "domain": "assets",
+      "status": "maintenance",
+      "intent": "迁移旧归档根目录",
+      "platform": "existing",
+      "input": "明确旧目录迁移范围",
+      "entry": "migrate-eagle --check|--apply",
+      "permissions": "先检查，明确授权迁移，不误作采集",
+      "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
+    },
+    {
+      "command": "stitch",
+      "domain": "processing",
+      "status": "routine",
+      "intent": "拼接已导出详情切片、生成本地长图",
+      "platform": "existing",
+      "input": "商品ID及可选宽度",
+      "entry": "stitch <ID> [width]",
+      "permissions": "本地静态JPEG；保留原图；不替代动画",
+      "documentation": "docs/SHARED-RUNTIME.md"
+    },
+    {
+      "command": "stitch-eagle",
+      "domain": "processing",
+      "status": "guarded",
+      "intent": "从Eagle原图拼接长图",
+      "platform": "existing",
+      "input": "商品ID、可选宽度日期",
+      "entry": "stitch-eagle <ID> [width] [--date YYYY-MM-DD] [--check]",
+      "permissions": "先 --check；正式生成可能回存Eagle，须授权",
+      "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
+    },
+    {
+      "command": "finish",
+      "domain": "processing",
+      "status": "guarded",
+      "intent": "已归档商品缺长图、补齐最终长图",
+      "platform": "existing",
+      "input": "完整原图已核验的商品ID",
+      "entry": "finish <ID>",
+      "permissions": "先 archive ID --check；可写入Eagle长图；无新采集",
+      "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
+    },
+    {
+      "command": "ocr",
+      "domain": "processing",
+      "status": "routine",
+      "intent": "OCR商品详情图、提取商品文案",
+      "platform": "existing",
+      "input": "已有商品ID及本地图片",
+      "entry": "ocr <ID>",
+      "permissions": "本地输出；Eagle-only先export；缺运行时不擅装；不声称支持任意路径OCR",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "html",
+      "domain": "preview",
+      "status": "routine",
+      "intent": "生成已有商品离线HTML",
+      "platform": "existing",
+      "input": "已有商品ID",
+      "entry": "html <ID>",
+      "permissions": "本地预览；不覆盖人工定制页",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "share",
+      "domain": "preview",
+      "status": "routine",
+      "intent": "详情页手机分享、手机看详情页、跨网络预览、详情切片打包、GIF预览ZIP",
+      "platform": "local-or-eagle",
+      "input": "绝对切片目录、商品ID、Eagle目录ID或实时唯一选区",
+      "entry": "share --dir <path> | --product <ID> | --eagle-folder <folderId> | --eagle-selected",
+      "permissions": "先 --check；原图ZIP、默认打开资源管理器及上传页；用户手动上传；--no-open只打包",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "verify-live",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "核验历史商品完整性、缺图检查、登记状态修正",
+      "platform": "existing",
+      "input": "商品ID、当前库和历史回执",
+      "entry": "verify-live <ID> --check|--apply",
+      "permissions": "先 --check；--apply更新登记，保留原回执；无需重采",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "recover",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "采集失败、Eagle缺图、安全恢复",
+      "platform": "existing",
+      "input": "商品ID，必要时原完整URL及事件证据",
+      "entry": "recover --check|--apply <ID> [original URL]",
+      "permissions": "统一首选恢复；--check可能更新本机索引但不写Eagle；证据通过且明确授权才apply一次",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "resume",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "已知零写入、保留标签页恢复",
+      "platform": "existing",
+      "input": "商品ID和完整零写入证据",
+      "entry": "resume <ID> [outputRoot]",
+      "permissions": "读回执；仅符合保留页恢复契约且获授权",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "resume-detached",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "零写入导航恢复、原标签页不可用",
+      "platform": "tmall-url",
+      "input": "完整原始URL、零写入证据",
+      "entry": "resume-detached \"<original URL>\"",
+      "permissions": "仅一次证据化导航恢复；未知写入不调用",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "map-eagle",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "校验商品映射、修复详情逻辑顺序",
+      "platform": "existing",
+      "input": "已存在商品ID及映射证据",
+      "entry": "map-eagle <ID> --check|--apply",
+      "permissions": "先检查；apply持久化映射须授权；不重复导入",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "reconcile-reused",
+      "domain": "quality",
+      "status": "guarded",
+      "intent": "核验使用原图、共享实体复用关联",
+      "platform": "existing",
+      "input": "商品ID与已证明原图复用证据",
+      "entry": "reconcile-reused <ID> --check|--apply",
+      "permissions": "先检查；apply仅证明复用映射；禁止重发导入",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "recover-eagle",
+      "domain": "quality",
+      "status": "compatibility",
+      "intent": "历史本地补图回存",
+      "platform": "existing",
+      "input": "历史商品ID及已验证本地候选",
+      "entry": "recover-eagle <ID> --check|--apply",
+      "permissions": "按恢复文档证据分支选用；非默认恢复；明确授权",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "recover-duplicates",
+      "domain": "quality",
+      "status": "compatibility",
+      "intent": "历史精确重复项恢复",
+      "platform": "existing",
+      "input": "历史商品ID和可核验缺失候选",
+      "entry": "recover-duplicates <ID> --check|--apply",
+      "permissions": "仅恢复文档允许的兼容路径；上限和证据检查；不盲目重试",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "v3-resume",
+      "domain": "quality",
+      "status": "internal",
+      "intent": "底层零写入恢复诊断",
+      "platform": "existing",
+      "input": "历史商品ID、完整日志证明零写入",
+      "entry": "v3-resume --check|--apply <ID>",
+      "permissions": "优先 recover；仅专项恢复文档许可且明确授权",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "v3-resume-partial",
+      "domain": "quality",
+      "status": "internal",
+      "intent": "底层部分提交恢复",
+      "platform": "existing",
+      "input": "历史商品ID、原URL和已提交/未提交证据",
+      "entry": "v3-resume-partial --check|--apply <ID> [original URL]",
+      "permissions": "优先 recover；保护已提交位置；禁止未知写入重发",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "v3-prefetch",
+      "domain": "quality",
+      "status": "internal",
+      "intent": "精确字节源预取诊断",
+      "platform": "existing",
+      "input": "已登记商品ID",
+      "entry": "v3-prefetch --check|--cache <ID>",
+      "permissions": "CDN读取诊断；--cache写本机缓存；不写Eagle",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "v3-index",
+      "domain": "quality",
+      "status": "maintenance",
+      "intent": "检查指纹索引、重建索引",
+      "platform": "existing",
+      "input": "当前活动库及已验证索引状态",
+      "entry": "v3-index --check [count]|--build|--full",
+      "permissions": "默认检查；build/full本机索引维护需授权；不操作素材实体",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "source-closeout",
+      "domain": "quality",
+      "status": "maintenance",
+      "intent": "历史来源收尾、解绑指定快照关联",
+      "platform": "existing",
+      "input": "明确AA/BB来源及核验快照",
+      "entry": "source-closeout AA|BB --check|--prepare | --apply <snapshotId>",
+      "permissions": "专项维护；prepare本机快照；apply必须明确授权且核验快照；保留原ID及其他关联",
+      "documentation": "docs/RECOVERY.md"
+    },
+    {
+      "command": "setup",
+      "domain": "maintenance",
+      "status": "maintenance",
+      "intent": "部署安装、初始化项目",
+      "platform": "none",
+      "input": "目标项目、已授权依赖安装",
+      "entry": "setup [--check]",
+      "permissions": "先 --check；setup可能安装并启动浏览器；额外安装授权",
+      "documentation": "docs/INSTALL-WINDOWS.md"
+    },
+    {
+      "command": "doctor",
+      "domain": "maintenance",
+      "status": "routine",
+      "intent": "环境诊断、采集工具无法使用",
+      "platform": "none",
+      "input": "当前目标主机及配置",
+      "entry": "doctor",
+      "permissions": "只读环境诊断；ready非采集成功",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "browser",
+      "domain": "maintenance",
+      "status": "guarded",
+      "intent": "浏览器状态、启动专用浏览器",
+      "platform": "none",
+      "input": "目标配置与已验证浏览器模式",
+      "entry": "browser status|start",
+      "permissions": "先status；start可能启动服务，按授权；不改系统代理或杀未知进程",
+      "documentation": "docs/MCP-DEPENDENCIES.md"
+    },
+    {
+      "command": "ocr-install",
+      "domain": "maintenance",
+      "status": "maintenance",
+      "intent": "安装OCR运行时",
+      "platform": "none",
+      "input": "已核实目标运行时及依赖",
+      "entry": "ocr-install",
+      "permissions": "须明确安装授权；不擅改共享运行时",
+      "documentation": "docs/SHARED-RUNTIME.md"
+    },
+    {
+      "command": "help",
+      "domain": "maintenance",
+      "status": "routine",
+      "intent": "查询命令帮助、功能清单",
+      "platform": "none",
+      "input": "项目入口",
+      "entry": "help",
+      "permissions": "只读",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "command": "capture-v3",
+      "domain": "capture",
+      "status": "alias",
+      "intent": "旧采集入口兼容",
+      "platform": "tmall-url",
+      "input": "旧自动化调用",
+      "entry": "capture-v3",
+      "permissions": "同一正式引擎；新任务使用capture；非独立版本",
+      "documentation": "docs/PIPELINE-RULES.md"
+    },
+    {
+      "command": "resume-detached-v3",
+      "domain": "quality",
+      "status": "alias",
+      "intent": "旧导航恢复入口兼容",
+      "platform": "tmall-url",
+      "input": "旧自动化及零写入证据",
+      "entry": "resume-detached-v3",
+      "permissions": "同一正式入口；新任务使用resume-detached并遵循恢复契约",
+      "documentation": "docs/RECOVERY.md"
+    }
+  ],
+  "additional": [
+    {
+      "id": "local-stitch",
+      "domain": "processing",
+      "intent": "拼接本地淘宝/天猫/京东等详情切片",
+      "platform": "local-or-eagle",
+      "input": "明确的本地目录、可选文件顺序及新输出目录",
+      "entry": "node scripts/stitch-detail.mjs --dir <folder> [--files <list>] [--output-dir <new folder>]",
+      "script": "scripts/stitch-detail.mjs",
+      "permissions": "本地生成静态长图；先确认切片顺序和输出不覆盖；保留GIF",
+      "documentation": "docs/SHARED-RUNTIME.md"
+    },
+    {
+      "id": "eagle-preview",
+      "domain": "preview",
+      "intent": "Eagle手机预览、同类目翻页、定位、切换长图",
+      "platform": "existing",
+      "input": "当前Eagle有效详情/长图/商品及映射",
+      "entry": "eagle-plugin/index.html (native Eagle host)",
+      "script": "eagle-plugin/index.html",
+      "permissions": "GUI预览，不修改Eagle；专属翻页命名当前Tmall/Taobao，京东专属映射待实际核验",
+      "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
+    },
+    {
+      "id": "local-preview",
+      "domain": "preview",
+      "intent": "本地切片预览、拖入文件夹、路径加载、手动排序",
+      "platform": "local-or-eagle",
+      "input": "本地图片/目录",
+      "entry": "eagle-plugin/index.html (native host or browser picker)",
+      "script": "eagle-plugin/index.html",
+      "permissions": "浏览器仅授权文件选择/拖入；原生宿主才可直接读绝对路径",
+      "documentation": "docs/USER-GUIDE.md"
+    },
+    {
+      "id": "plugin-build",
+      "domain": "maintenance",
+      "intent": "打包Eagle插件、构建插件包",
+      "platform": "none",
+      "input": "当前manifest与唯一源码",
+      "entry": "node scripts/build-eagle-plugin.mjs",
+      "script": "scripts/build-eagle-plugin.mjs",
+      "permissions": "构建不等于安装；安装升级需授权与原生验收",
+      "documentation": "docs/GITHUB-RELEASE.md"
+    },
+    {
+      "id": "source-package",
+      "domain": "maintenance",
+      "intent": "源码打包、候选发行包",
+      "platform": "none",
+      "input": "目标版本、已验证源码",
+      "entry": "node scripts/package.mjs --tag <tag>",
+      "script": "scripts/package.mjs",
+      "permissions": "按发行规范检查；不得自动push或Release",
+      "documentation": "docs/GITHUB-RELEASE.md"
+    },
+    {
+      "id": "source-audit",
+      "domain": "maintenance",
+      "intent": "源码白名单、公开文件审核",
+      "platform": "none",
+      "input": "当前工作树",
+      "entry": "node scripts/audit-public.mjs",
+      "script": "scripts/audit-public.mjs",
+      "permissions": "只读，不替代人工隐私检查",
+      "documentation": "docs/GITHUB-RELEASE.md"
+    },
+    {
+      "id": "system-prerequisites",
+      "domain": "maintenance",
+      "intent": "Windows安装前检查",
+      "platform": "none",
+      "input": "目标Windows机器",
+      "entry": ".\\install.ps1 -CheckOnly",
+      "script": "install.ps1",
+      "permissions": "只检查；安装系统依赖需另获授权",
+      "documentation": "docs/INSTALL-WINDOWS.md"
+    },
+    {
+      "id": "mcp-probe",
+      "domain": "maintenance",
+      "intent": "检查Chrome或Eagle MCP连接",
+      "platform": "none",
+      "input": "当前实际配置",
+      "entry": "node scripts/probe-mcp.mjs [--chrome-only|--eagle-only]",
+      "script": "scripts/probe-mcp.mjs",
+      "permissions": "只读探测，不导航/导入",
+      "documentation": "docs/MCP-DEPENDENCIES.md"
+    },
+    {
+      "id": "git-and-release",
+      "domain": "maintenance",
+      "intent": "跨电脑同步、提交、推送、PR、正式发布",
+      "platform": "none",
+      "input": "主机、目标分支及明确动作",
+      "entry": "Follow project Git/release SOP; no automatic Git or release action",
+      "permissions": "每类Git/发布动作独立授权，不自动跨电脑",
+      "documentation": "docs/GIT-COLLABORATION.md"
+    }
+  ],
+  "retired": [
+    {
+      "name": "V2 new capture engine",
+      "note": "Historical evidence/recovery only; never recommend --engine v2"
+    },
+    {
+      "name": "--isolate-prior",
+      "note": "Retired; historical docs are evidence, not an active option"
+    },
+    {
+      "name": "v3Experimental",
+      "note": "No longer selects separate engine"
+    }
+  ]
+}

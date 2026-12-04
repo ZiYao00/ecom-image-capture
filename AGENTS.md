@@ -4,7 +4,7 @@
 
 ## Skill 入口
 
-项目级 Skill 源码唯一维护于 `.agents/skills/ecom-image-capture/SKILL.md`，只做意图路由并调用现有 CLI。显式名称 `ecom-image-capture`、`电商图片采集`；具体任务如商品采集、竞品详情切片、Eagle 归档、详情长图拼接、详情文案 OCR、详情页手机分享/跨网络预览均可按语义路由。宿主须能发现或加载该 Skill；未安装的宿主可直接按项目名称和目标电脑定位本文件及 CLI，不声明全局注册。不要另维护一套打包脚本。
+项目级 Skill 源码唯一维护于 `.agents/skills/ecom-image-capture/SKILL.md`，只做意图路由并调用现有 CLI。显式名称 `ecom-image-capture`、`电商图片采集`；具体任务如商品采集、竞品详情切片、Eagle 归档、详情长图拼接、详情文案 OCR、详情页手机分享/跨网络预览均可按语义路由。宿主须能发现或加载该 Skill；未安装的宿主可直接按项目名称和目标电脑定位本文件及 CLI，不声明全局注册。不要另维护一套打包脚本。六大能力域与全部正式/兼容 CLI 入口登记于 `.agents/skills/ecom-image-capture/references/capabilities.json`，路由和宿主边界见同目录 `operation-guide.md`。任何新增、移除或变更的 CLI/用户入口须同步登记、Skill 描述及对应权威文档；运行 `node --test tests/skill-capabilities.test.mjs` 防止漏登记。现有本地切片处理不限制淘宝、天猫、京东来源；直接商品链接采集须遵守实际 URL 校验，不由平台名称推定。网页端以授权本机连接执行，不使用云沙箱冒充 Windows；私有主机映射不进入公开源码。
 
 ## 按任务读取文档
 

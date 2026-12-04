@@ -51,6 +51,8 @@ Run `node scripts/ecom.mjs share --dir "<absolute detail folder>"`, `share --pro
 
 The project-scoped Agent Skill lives in `.agents/skills/ecom-image-capture/SKILL.md`. It routes capture, Eagle archive, stitching, OCR and mobile detail sharing to the same CLI. Native discovery depends on the host; the distributable skill does not install the project or enable automatic uploads.
 
+The Skill covers capture, assets, processing, preview/share, quality/recovery and maintenance. Its machine-readable registry is checked against the actual CLI. Existing local images from Taobao, Tmall, JD and other sources can use supported format-based processing; this does not imply direct capture from those platforms' URLs. ChatGPT web must connect to the actual authorized Windows checkout.
+
 ## Local data and upgrades
 
 New managed Chrome installations use `%LOCALAPPDATA%\EcomImageCapture\chrome-profile`, resolved for the current Windows user. Re-extracting newer source under a different folder can reuse that browser profile; website sessions may expire independently. Existing legacy project profiles are preserved by default. Explicit migration and custom paths are described in [local configuration](config/README.md).

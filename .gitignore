@@ -20,6 +20,10 @@
 !/.agents/skills/ecom-image-capture/agents/
 /.agents/skills/ecom-image-capture/agents/*
 !/.agents/skills/ecom-image-capture/agents/openai.yaml
+!/.agents/skills/ecom-image-capture/references/
+/.agents/skills/ecom-image-capture/references/*
+!/.agents/skills/ecom-image-capture/references/capabilities.json
+!/.agents/skills/ecom-image-capture/references/operation-guide.md
 !/ecom.cmd
 !/install.ps1
 !/CHANGELOG.md

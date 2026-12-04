@@ -2,6 +2,11 @@
 
 The project uses Semantic Versioning for public tags. Version labels describe **publication readiness**, not guarantees that every Tmall page will be accessible.
 
+## Full-capability Agent Skill (unreleased routing update)
+
+- Expand the single project Skill into six intent domains; maintain a machine-readable registry for all CLI dispatcher commands and documented user-facing helper entries. Add registry/CLI, documentation, permissions and platform boundary coverage tests. Keep direct capture URL validation separate from platform-independent existing local assets. Provide a ChatGPT web distribution from the same source; private machine routing belongs only in the private package. No capture engine, plugin, dependencies or CLI version changes.
+- Local closeout: 36/36 CLI dispatcher commands and 9 documented helper/GUI/maintenance routes registered; five new coverage tests passed; 358/358 full regression, capture self-test, and public-source audit 162/162 passed. Real local and Eagle product share preflight passed. The workspace Skill was discovered and loaded; the private ChatGPT web ZIP passed archive CRC and all four shared source-file SHA-256 comparisons. These checks do not prove new-chat automatic triggering, nonempty native Eagle selection, live collection on additional platform URLs, or a new public mobile session. No release or cross-PC synchronization is implied.
+
 ## Mobile detail sharing (unreleased CLI feature)
 
 - Add `ecom share` for local detail slices, verified Eagle product IDs, explicit Eagle detail folder IDs and unambiguous current Eagle selection. Strict order checking, responsive standalone HTML, stored ZIP with independent byte readback, preserved GIF/WebP and unique private output. Optional Windows desktop launch; manual upload only.
