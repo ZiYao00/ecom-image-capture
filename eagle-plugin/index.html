@@ -607,6 +607,8 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
   const productPattern=/^\d{8,16}$/;
   const archiveRootPattern=/^电商平台批量采集(?:_\d{4}-\d{2}-\d{2})?$/;
   class PageUnavailable extends Error{}
+  class SliceUnavailable extends PageUnavailable{}
+  class VerifiedProductPreviewError extends Error{}
   function libraryIdentity(api){return typeof api?.library?.path==='string'&&api.library.path?api.library.path:null;}
   function resetNavigation(){
     navigation=null;navigationBusy=false;updateNavigation();
@@ -789,7 +791,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       return {productId,order:i+1,name:item.name,url,itemId:item.id,longWidth:width};
     });
   }
-  async function loadProductSource(api,product,mode,preferredWidth=750,selectedId=null){
+  async function loadProductSource(api,product,mode,preferredWidth=750,selectedId=null,selectedDetail=null){
     if(!product||!productPattern.test(String(product.name)))throw new PageUnavailable('商品目录无效');
     const productId=String(product.name);
     if(mode==='long'){
@@ -799,13 +801,36 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       return {items,label:productId,productId,productFolderId:product.id,productParentId:product.parent??null,folderId:product.id,folderMap:null,mode,rows};
     }
     const details=(product.children||[]).filter(x=>x.name==='详情页');
-    if(details.length!==1)throw new PageUnavailable('商品缺少唯一详情页目录');
-    const folder=await eagleFolderById(api,details[0].id);
+    if(details.length>1)throw new PageUnavailable('商品存在多个详情页目录，无法唯一选择');
+    if(selectedDetail&&details.length&&details[0].id!==selectedDetail.id)throw new PageUnavailable('详情页目录归属已变更');
+    if(!selectedDetail&&!Array.isArray(product.children))throw Error('无法核实商品子目录，请重新加载');
+    if(!selectedDetail&&!details.length)throw new SliceUnavailable('没有详情页目录');
+    const folder=selectedDetail||await eagleFolderById(api,details[0].id);
     if(!folder||folder.parent!==product.id||folder.name!=='详情页')throw new PageUnavailable('详情页目录归属已变更');
-    let folderMap;
+    let folderMap,rows;
     try{folderMap=parseEagleFolderMap(folder.description,productId);}catch(e){throw new PageUnavailable(e.message);}
     const items=await api.item.get({folders:[folder.id]});
+    if(!Array.isArray(items))throw Error('详情页接口返回无效，请重新加载');
+    try{rows=filterEagleDetailRows(items,productId,folder.id,folderMap);}catch(e){throw new PageUnavailable(e.message);}
+    if(!rows.length){
+      // An existing mapping or matching live item without a readable URL is
+      // an inconsistency, not evidence that the product has no slices.
+      if(folderMap?.items.length||items.some(x=>x.isDeleted!==true&&x.folders?.includes(folder.id)&&
+        String(x.name||'').match(eaglePattern)?.[1]===productId))
+        throw new PageUnavailable('详情页切片存在但无法读取，请检查素材');
+      throw new SliceUnavailable('没有可用详情切片');
+    }
     return {items,label:productId,productId,productFolderId:product.id,productParentId:product.parent??null,folderId:folder.id,folderMap,mode};
+  }
+  // One policy for every identified Eagle product. Only a proven absence of
+  // slices allows a long-image fallback; invalid mapping/transport errors do not.
+  async function resolveProductPreview(api,product,{preferredWidth=750,selectedId=null,selectedDetail=null,verifiedLong=null}={}){
+    try{return await loadProductSource(api,product,'slice',750,null,selectedDetail);}
+    catch(e){
+      if(!(e instanceof SliceUnavailable))throw e;
+      const source=verifiedLong||await loadProductSource(api,product,'long',preferredWidth,selectedId);
+      return {...source,fallbackReason:e.message};
+    }
   }
   async function chooseEagleDetailItems(){
     const api=window.eagle;
@@ -817,9 +842,9 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     if(current?.name==='详情页'){
       const product=await productFromFolder(api,current);
       if(!product)throw Error('详情页文件夹必须位于单个商品 ID 文件夹下。');
-      // Do not require parent.children here: old host mocks/versions can omit it.
-      return {items:await api.item.get({folders:[current.id]}),label:String(product.name),productId:String(product.name),
-        productFolderId:product.id,productParentId:product.parent??null,folderId:current.id,folderMap:parseEagleFolderMap(current.description,String(product.name)),mode:'slice'};
+      // The explicitly verified detail child also supports older host responses
+      // that omit parent.children.
+      return resolveProductPreview(api,product,{selectedDetail:current});
     }
     const context=await productFromFolder(api,current);
     const categoryRoot=!context&&current?await eagleFolderById(api,current.parent):null;
@@ -835,7 +860,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
         const selectedFamilies=families.filter(f=>shared.every(item=>f.parts.some(p=>p.id===item.id)));
         if(selectedFamilies.length!==1||(chosen||[]).length!==shared.length)
           throw Error('请只选择当前商品同一宽度的长图。');
-        return loadProductSource(api,context,'long',selectedFamilies[0].width,shared[0].id);
+        return resolveProductPreview(api,context,{preferredWidth:selectedFamilies[0].width,selectedId:shared[0].id});
       }
     }else if(!context){
       for(const item of chosen||[]){
@@ -862,15 +887,15 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       if(new Set(selectedLong.map(x=>x.width)).size>1)throw Error('请只选择一个宽度的详情长图。');
       const pick=selectedLong[0],product=await productForSelectedImage(api,pick.item,pick.pid,'long');
       if(!product||context&&product.id!==context.id||selectedCategory&&product.parent!==selectedCategory.id)throw Error('所选长图不属于当前商品或类目。');
-      return loadProductSource(api,product,'long',pick.width,pick.item.id);
+      return resolveProductPreview(api,product,{preferredWidth:pick.width,selectedId:pick.item.id});
     }
-    if(context)return loadProductSource(api,context,'slice');
+    if(context)return resolveProductPreview(api,context);
     const pick=parsed[0];
     if(pick){
       const product=await productForSelectedImage(api,pick.item,pick.pid,'slice');
       if(product){
         if(selectedCategory&&product.parent!==selectedCategory.id)throw Error('所选详情图不属于当前类目。');
-        return loadProductSource(api,product,'slice');
+        return resolveProductPreview(api,product);
       }
       if(selectedCategory)throw Error('所选详情图不属于当前类目。');
       // Compatibility: legacy unfiled slices can be previewed, but cannot
@@ -922,12 +947,13 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
           const product=await eagleFolderById(api,entry.id);
           if(!product||String(product.name)!==entry.productId||product.parent!==nav.categoryId)
             throw new PageUnavailable('商品目录已移动或删除');
-          const source=await loadProductSource(api,product,nav.mode,nav.preferredWidth);
+          const source=await resolveProductPreview(api,product,{preferredWidth:nav.preferredWidth});
           if(token!==requestId||navigation!==nav)return;
           assertLibrary();
           displayEagleItems(source.items,source.label,token,source.productId,source.folderId,source.folderMap,source.mode,source.rows);
           commitProductLocation(source,token,libraryIdentity(api));
-          nav.index=i;window.scrollTo(0,0);
+          nav.index=i;nav.mode=source.mode;window.scrollTo(0,0);
+          if(source.fallbackReason)status.textContent+=' · '+source.fallbackReason+'，已使用拼接长图';
           if(skipped.length)status.textContent+=' · 已跳过 '+skipped.join('；');
           return;
         }catch(e){
@@ -1100,7 +1126,11 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
          !actual[0].folders?.includes(source.folderId)||!rows.some(row=>row.itemId===x.item.id))
         throw new PageUnavailable('拖入素材不在当前商品的有效预览序列中');
     }
-    return source;
+    if(first.mode==='slice')return source;
+    // Verify the dragged long family before switching to the product's slices.
+    // Its source-folder identity is distinct from the final preview source.
+    try{return await resolveProductPreview(api,first.product,{verifiedLong:source});}
+    catch(e){throw new VerifiedProductPreviewError(e.message||String(e));}
   }
   async function loadDroppedFiles(files,token){
     const api=window.eagle,libraryPath=libraryIdentity(api);
@@ -1115,8 +1145,12 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
       await commitEagleSource(api,source,token,libraryPath);
     }catch(err){
       if(token===requestId){
-        loadFiles(files,'拖入的图片',token);
-        status.textContent+=' · 离线预览：'+String(err.message||err)+'；可在 Eagle 选中原素材后点击「从 Eagle 加载」';
+        if(err instanceof VerifiedProductPreviewError){
+          status.textContent='Eagle 加载未完成，保留当前画面：'+err.message;
+        }else{
+          loadFiles(files,'拖入的图片',token);
+          status.textContent+=' · 离线预览：'+String(err.message||err)+'；可在 Eagle 选中原素材后点击「从 Eagle 加载」';
+        }
       }
     }finally{
       if(token===requestId){eagleLoading=false;updateNavigation();}
@@ -1127,6 +1161,7 @@ body.is-dragging .drop-overlay{opacity:1;visibility:visible}
     if(initialLibrary!==null&&libraryIdentity(api)!==initialLibrary)throw Error('Eagle 素材库已切换，请重新加载');
     displayEagleItems(source.items,source.label,token,source.productId,source.folderId,source.folderMap,source.mode,source.rows);
     commitProductLocation(source,token,initialLibrary);window.scrollTo(0,0);
+    if(source.fallbackReason)status.textContent+=' · '+source.fallbackReason+'，已使用拼接长图';
     try{
       const nav=await buildBrowseQueue(api,source);
       if(token===requestId&&initialLibrary===libraryIdentity(api)){navigation=nav;updateNavigation();}

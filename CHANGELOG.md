@@ -12,6 +12,11 @@ The project uses Semantic Versioning for public tags. Version labels describe **
 - Add `ecom share` for local detail slices, verified Eagle product IDs, explicit Eagle detail folder IDs and unambiguous current Eagle selection. Strict order checking, responsive standalone HTML, stored ZIP with independent byte readback, preserved GIF/WebP and unique private output. Optional Windows desktop launch; manual upload only.
 - Project-scoped `ecom-image-capture` Skill provides explicit aliases and intent-based routes; single maintained source, separate validated Skill package, no global installation. PC2 verified local 50-slice/27-GIF ZIP and live Eagle 27-slice/12-GIF ZIP via both product and folder IDs. Explorer selected the generated ZIP; browser launch was requested, not observed. Live empty selection fails safely; nonempty native selection and new hosted mobile link remain separate acceptance items. 353/353 project tests passed before closeout; public source audit passed. No capture-engine, plugin, dependency or CLI version change.
 
+## [Preview plugin 0.4.3] - 2026-12-07 (local behavior patch)
+
+- Resolve preview source per identified Eagle product: prefer original detail slices, fall back to stitched long images only when slices are confirmed absent. Apply the same policy to right-click/load, verified Eagle drops and category navigation; preserve mapping validation, GIF/WebP, long-image families, local preview and root-folder location.
+- Report fallback and actual preview mode; invalid mappings, ambiguous folders and transport errors do not silently select stitched images. PC2 full regression 362/362 and public-source audit 162/162 passed. All three members of the built 0.4.3 package match the source files byte for byte; 0.4.2 rollback package retained. Windows file-association installer launch succeeded, but installed-version readback and native Eagle window acceptance remain unverified. CLI version remains 0.3.0.
+
 ## [Preview plugin 0.4.2] - 2026-12-04 (local UI patch)
 
 - Rename the local source section to 加载本地切片; unify all four source action labels at 14px/700 and section headings at 13px/700. Use distinct blue, green and amber gradients plus a lavender dashed drop zone; retain all preview behavior.
