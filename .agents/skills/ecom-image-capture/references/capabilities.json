@@ -186,6 +186,17 @@
       "documentation": "docs/EAGLE-ARCHIVE-PLUGIN.md"
     },
     {
+      "command": "detail-analyze",
+      "domain": "processing",
+      "status": "guarded",
+      "intent": "智能详情页语义分屏、逐屏文案层级、卖点配对、跨屏重复分析",
+      "platform": "local-or-eagle",
+      "input": "唯一已验证 Eagle 静态长图或明确本地静态长图、稳定 run ID；宿主视觉提案",
+      "entry": "detail-analyze check | start --run <run> (--product <ID> | --source <absolute image>) | advance|status --run <run> | batch --manifest <project JSON> --batch-action start|advance|status",
+      "permissions": "仅本地分析输出；按状态提交真实视觉提案，不采集/拼接/写 Eagle；不自动安装；独立准确率未测",
+      "documentation": "docs/SHARED-RUNTIME.md"
+    },
+    {
       "command": "ocr",
       "domain": "processing",
       "status": "routine",

@@ -283,6 +283,10 @@ switch(command){
  }
  case 'html':if(args.length!==1)emit({status:'invalid_arguments',usage:'ecom html <productId>'},2);
   else simple('html-preview.mjs',['--product',args[0]],{operation:'html'});break;
+  case 'detail-analyze': {
+    const r=node('detail-analyze.mjs',args,0);
+    emit(r.output?{operation:'detail-analyze',...r.output}:{operation:'detail-analyze',status:'execution_unknown',error:r.error||r.stdout,next:'Inspect the same run or batch status before retry'},r.ok?0:r.code===10?10:2);break;
+  }
  case 'ocr':if(args.length!==1)emit({status:'invalid_arguments',usage:'ecom ocr <productId>'},2);
   else simple('ocr.mjs',['--product',args[0]],{operation:'ocr',timeout:360000});break;
  case 'ocr-install':if(args.length)emit({status:'invalid_arguments',usage:'ecom ocr-install'},2);
@@ -331,6 +335,7 @@ switch(command){
   'ecom stitch-eagle <productId> [width] [--date YYYY-MM-DD] [--check] - read Eagle originals, stitch, import JPEGs only',
   'ecom share --dir <absolute folder> | --product <id> | --eagle-folder <folderId> | --eagle-selected [--name-order] [--check|--no-open] - verified mobile ZIP; manual upload',
    'ecom export <productId> - copy already verified Eagle images for OCR/stitch/export, without re-import',
+   'ecom detail-analyze check | start --run <run> (--product <ID> | --source <absolute image>) | advance/status --run <run> | batch --manifest <project JSON> --batch-action start|advance|status - Agent-assisted structured detail analysis',
   'ecom list | html <productId> | ocr <productId> | ocr-install | stitch <productId> [width]',
   'ecom browser start|status'
  ],exitCodes:{0:'completed or ready',2:'invalid/failed, no automatic re-import',10:'needs action (e.g. Eagle plugin/login)'}},command==='help'?0:2);

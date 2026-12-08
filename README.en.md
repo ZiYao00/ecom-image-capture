@@ -67,3 +67,7 @@ Source updates do not synchronize product history, Eagle item IDs, or libraries.
 - [Contributing](CONTRIBUTING.md), [Git collaboration](docs/GIT-COLLABORATION.md), [release gates](docs/GITHUB-RELEASE.md), [changelog](CHANGELOG.md), [security](SECURITY.md)
 
 Normal capture and batch share the unified engine. Legacy V2/V3 receipt identifiers remain compatible for evidence-driven recovery, not engine selection. The old experimental setting no longer chooses an engine; browser-response acquisition is available only as a read-only diagnostic. The local 0.3.0 candidate is not a stable public release. Do not change a real asset library or delete historical receipts to resolve an uncertain import.
+
+### Agent-assisted structured detail analysis
+
+Use `ecom detail-analyze check` then `start --run <run> --product <ID>` or `--source <absolute static long image>`. Advance the same run with actual host visual proposals; verify status and the HTML/TXT/JSON output. No implicit capture or Eagle writes; independent human accuracy not yet measured. See [runtime guide](docs/SHARED-RUNTIME.md).

@@ -1,6 +1,6 @@
 ---
 name: ecom-image-capture
-description: Use the existing Windows ecom-image-capture project for e-commerce image workflows across 淘宝、天猫、京东 and other platforms' existing local/Eagle assets. Route product-link capture only to verified supported URL entrypoints; do not assume all platforms support direct capture. Recognize ecom-image-capture, 电商图片采集, 竞品采集, 批量采集, 采集进度, Eagle 归档/缺图/原图导出/行业分类, 详情长图拼接, OCR 文案提取, 本地切片预览, 详情页手机分享/手机看详情页/跨网络预览/GIF分享ZIP, 采集恢复, and project setup/diagnosis/maintenance. Use when the user asks to perform or inspect these concrete project workflows; do not capture, modify, or publish merely because a link, filename, or topic is mentioned.
+description: Use the existing Windows ecom-image-capture project for e-commerce image workflows across 淘宝、天猫、京东 and other platforms' existing local/Eagle assets. Route product-link capture only to verified supported URL entrypoints; do not assume all platforms support direct capture. Recognize ecom-image-capture, 电商图片采集, 竞品采集, 批量采集, 采集进度, Eagle 归档/缺图/原图导出/行业分类, 详情长图拼接, OCR 文案提取, 智能详情页解析/语义分屏/逐屏文案层级/重复角标, 本地切片预览, 详情页手机分享/手机看详情页/跨网络预览/GIF分享ZIP, 采集恢复, and project setup/diagnosis/maintenance. Use when the user asks to perform or inspect these concrete project workflows; do not capture, modify, or publish merely because a link, filename, or topic is mentioned.
 ---
 
 # Ecom Image Capture
@@ -20,7 +20,7 @@ Use this Skill as the single intent router for the existing project, not a secon
 |---|---|---|
 | Capture | 采集商品/竞品、批量链接、扫描、采集到哪了 | capture / batch / scan / batch-status |
 | Assets | Eagle 归档、商品列表、导出原图、分类 | list / archive --check / export / industry |
-| Processing | 拼详情长图、补长图、提取详情文案 | stitch / stitch-eagle / finish / ocr; documented local helper if applicable |
+| Processing | 拼详情长图、补长图、提取详情文案 | stitch / stitch-eagle / finish / ocr / detail-analyze |
 | Preview and share | 本地/Eagle预览、手机看详情、分享ZIP | canonical plugin/HTML / share |
 | Quality and recovery | 缺图、历史失败、原图复用、核验、修复 | verify-live --check / recover --check; documented evidence branch |
 | Maintenance | 环境检查、安装、浏览器、插件、发行、跨机同步 | doctor / setup --check / browser status / documented maintenance entry |
@@ -33,6 +33,10 @@ Identify the requested intent, data source, platform, and whether it is inspecti
 - Current direct capture gate is HTTPS `detail.tmall.com/item.htm` with a valid ID. Preserve the full original URL/SKU parameters. Reject unsupported direct URLs before browser/Eagle actions; do not rewrite a JD or Taobao URL into Tmall.
 - Local slice preview, documented local stitching and share ZIP are platform-independent; use the existing material from 淘宝、天猫、京东 or other sources. Native Eagle navigation depends on the actual folder/order map and plugin support. Current native special name patterns are Tmall/Taobao; do not claim verified JD native navigation or direct capture.
 - Check live implementation and user-provided evidence if platform capabilities change.
+
+## Intelligent detail analysis
+
+For semantic screens or structured per-screen copy, use `detail-analyze check`, then `detail-analyze start --run <stable-id> --product <ID>` or `--source <absolute-static-image>`. Read actual request, overview and overlapping image windows; write a source-bound D2 proposal at the returned path. Advance the same run; read actual screen images, OCR index and proposal template; submit a visual-grounded copy proposal, then advance and verify status. See docs/SHARED-RUNTIME.md and the operation guide. Do not invent a provider or auto-label missing evidence, call a second capture, or treat provider_required/in_progress as completion. This route is Agent-assisted; independent accuracy remains unmeasured. Use existing completed run status rather than rerunning OCR. Legacy `ocr` remains unchanged.
 
 ## Mobile detail sharing
 

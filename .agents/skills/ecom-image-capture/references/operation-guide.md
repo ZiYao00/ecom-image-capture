@@ -18,6 +18,7 @@ Local Agent: resolve the project with its authorized local filesystem/terminal. 
 | 归档/分类 | archive --check, industry --check/--list; change only authorized scope | docs/EAGLE-ARCHIVE-PLUGIN.md; docs/INDUSTRY-CLASSIFICATION.md |
 | 已有商品长图 | check sources; stitch (local product), stitch-eagle --check, finish after archive check | docs/SHARED-RUNTIME.md; docs/EAGLE-ARCHIVE-PLUGIN.md |
 | 本地独立切片拼接 | node scripts/stitch-detail.mjs --dir <folder>; verify source order, choose new output, FFmpeg required | docs/SHARED-RUNTIME.md |
+| 智能详情解析/语义分屏/文案层级 | detail-analyze check → start → host visual proposals → advance/status | docs/SHARED-RUNTIME.md §5 |
 | 详情文案/OCR | ocr <ID>; Eagle-only export first if needed; arbitrary directory OCR not claimed | docs/USER-GUIDE.md; docs/SHARED-RUNTIME.md |
 | 本地/Eagle预览 | use canonical eagle-plugin/index.html; for registered offline product use html <ID> | docs/USER-GUIDE.md; docs/EAGLE-ARCHIVE-PLUGIN.md |
 | 跨网络手机分享/ZIP | share source --check then pack; manual upload only | docs/USER-GUIDE.md §5.1 |
@@ -38,6 +39,10 @@ The index includes all registered CLI commands, including compatibility aliases 
 | Existing product OCR | documented product-based input | no claim of generic folder OCR; use separate supported tool if needed |
 
 A successful local share does not prove platform collection. Static source checks are not real platform E2E. If no supported URL route exists, state that source can still be processed if the user already provides local/Eagle material; never silently scrape with an unrelated tool.
+
+## 3.1 Intelligent detail analysis
+
+Use `detail-analyze check`; existing verified Eagle product or an explicit static absolute long-image path only. Use a unique stable run ID, `start --run <run> --product <ID>` or `--source <image>`. Inspect returned `request` and actual overview/windows; fill D2-agent-proposals.json from the template with real semantic anchors and allowed intervals, product and source SHA. `advance --run <run>` performs D3/OCR and returns copy-provider request; read request, PROVIDER-GUIDE.md, template, actual annotated screens and OCR index; provide exact-once original line coverage, visual role/group/order, corrections only with visible evidence, uncertain IDs and repeated role decisions. Advance again; verify `status --run <run>`, report path and source/pixel integrity. Do not claim independent accuracy. Missing/multiple/changed source or absent vision stops the affected stage. Batch uses a project-local schema=1 JSON {items:[{run,product} or {run,source}]} and --batch-action start/advance/status; repeat same run, inspect status before retry; do not mix legacy and new generations. The old `ocr` route is unchanged. No additional model/service or manual review is required to generate an Agent-assisted report; independent audit is optional/deferred.
 
 ## 4. Preview / share distinctions
 

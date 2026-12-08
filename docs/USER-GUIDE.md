@@ -223,3 +223,7 @@ Node 24+ 可通过 `ecom recover --check <商品ID> "<原始完整URL>"` 进行�
 新安装 Chrome Profile 默认 %LOCALAPPDATA%\EcomImageCapture\chrome-profile，按 Windows 当前用户解析。同一用户换源码目录可以复用浏览器；回执、Eagle 库、旧输出路径与恢复材料须另行保留。登录资料、私有配置、实际商品链接参数、素材和回执不进入公开源码。
 
 更新、迁移、停用或卸载按[部署与备份规则](INSTALL-WINDOWS.md)；不能清空整个 data/runtime 来恢复正常。故障报告只提交脱敏版本、命令、状态、阶段、可复现样例与获授权日志，见[安全说明](../SECURITY.md)。
+
+## 智能详情页解析（Agent 辅助）
+
+已有唯一核验长图或本地静态长图时，使用 `ecom detail-analyze check` 和 `ecom detail-analyze start --run <run> --product <ID>`（或 `--source <绝对长图路径>`）。Agent 按状态提供实际图像语义分屏提案与逐屏文案提案；使用 `advance` 继续、`status` 恢复和核验。输出分屏对照、完整/核心文案、结构化 JSON、重复判断与原始证据，不修改源素材。操作细节见 [共享运行时 §5](SHARED-RUNTIME.md#5-agent-辅助智能详情页解析)。独立准确率未测，非无人值守模型；原 OCR 入口不变。
