@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22", "24"]
+        node: ["24"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +34,7 @@ jobs:
       - name: Check syntax of public scripts
         shell: bash
         run: |
-          for script in scripts/*.mjs; do node --check "$script"; done
+          for script in scripts/*.mjs scripts/detail-analysis/*.mjs; do node --check "$script"; done
       - name: Build publication ZIP
         run: node scripts/package.mjs --tag "ci-${{ github.run_id }}-node${{ matrix.node }}"
       - name: Verify ZIP exists

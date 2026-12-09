@@ -48,7 +48,7 @@ if(chromeMode==='shared'||chromeMode==='project'){
   }
 }
 const nodeMajor=Number(process.versions.node.split('.')[0]);
-const node={status:nodeMajor>=20?'passed':'failed',
+const node={status:nodeMajor>=24?'passed':'failed',
   version:process.version,executable:process.execPath};
 
 const executableVersion=(name,override)=>{

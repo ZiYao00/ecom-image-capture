@@ -1,11 +1,11 @@
 {
   "name": "ecom-image-capture",
-  "version": "0.2.0-beta.8",
+  "version": "0.3.0",
   "private": true,
   "description": "Windows Tmall main/detail image capture with Chrome DevTools MCP and Eagle MCP",
   "type": "module",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=24.0.0"
   },
   "dependencies": {
     "chrome-devtools-mcp": "1.11.0"

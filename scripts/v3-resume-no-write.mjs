@@ -23,7 +23,7 @@ const [mode,id]=process.argv.slice(2);
 if(!['--check','--apply'].includes(mode)||!/^[0-9]{8,16}$/.test(id||'')||process.argv.length!==4)
  throw Error('Usage: node scripts/v3-resume-no-write.mjs --check|--apply <productId>');
 const cfg=JSON.parse(readFileSync(join(root,'config','local.json'),'utf8'));
-if(cfg.v3Experimental!==true)throw Error('V3 experimental mode disabled');
+if(Number(process.versions.node.split('.')[0])<24)throw Error('Node >=24 required');
 holdWorkflowLock(root);assertIndustryMigrationNotActive(root);
 const receiptFile=join(root,'data','runs','stable-'+id,'receipt.json');
 if(!existsSync(receiptFile))throw Error('No stable V3 original receipt');
@@ -90,7 +90,7 @@ try{
    process.env.STITCH_FFPROBE=cfg.ffprobeExecutablePath;
  const stitch=await stitchEagleProduct({rpc:readRpc,productId:id,images:receipt.images,
    rootName:cfg.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,width:750,apply:true,
-   outputRoot:join(root,'data','stitch-eagle')});
+   outputRoot:join(root,'data','stitch-eagle'),fingerprints:{root,indexPath,libraryPath:app.libraryPath}});
  let indexSync={status:'not_required'};
  if(stitch.status==='complete')
    indexSync=await syncV3StitchPartsToIndex({indexPath,libraryPath:app.libraryPath,

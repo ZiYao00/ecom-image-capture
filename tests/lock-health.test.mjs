@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,mkdirSync,writeFileSync,mkdtempSync,readdirSync,readFileSync} from 'node:fs';
+import {existsSync,mkdirSync,writeFileSync,mkdtempSync,readdirSync,readFileSync,statSync} from 'node:fs';
 import {join,dirname,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -28,6 +28,21 @@ test('active product lock is never archived',()=>{
   assert.throws(()=>archiveStaleLock(root,'123456789012',dead),/Refusing to archive/);
  }finally{unlock()}
  assert.equal(inspectLock(root,'123456789012').status,'absent');
+});
+test('small clock skew does not hide live locks or age dead locks',()=>{
+ const root=prepare(),key='123456789012',folder=lockPath(root,key);
+ mkdirSync(folder,{recursive:true});
+ const started=Math.floor(statSync(folder).birthtimeMs);
+ const owner={pid:process.pid,token:randomUUID(),startedAt:new Date(started).toISOString()};
+ writeFileSync(join(folder,'owner.json'),JSON.stringify(owner));
+ const now=started-1;
+ assert.equal(inspectLock(root,key,{now}).status,'active');
+ assert.equal(inspectLock(root,key,{now:started-2001}).status,'unknown');
+ writeFileSync(join(folder,'owner.json'),JSON.stringify({...owner,pid:42424242}));
+ const options={now,minAgeMs:0,checkPid:()=> 'dead'};
+ assert.equal(inspectLock(root,key,options).status,'unknown');
+ assert.throws(()=>archiveStaleLock(root,key,options),/Refusing to archive/);
+ assert.ok(existsSync(folder));
 });
 test('missing or malformed owner metadata cannot be cleared',()=>{
  const root=prepare(),path=lockPath(root,'123456789012');

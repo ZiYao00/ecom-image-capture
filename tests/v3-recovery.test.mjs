@@ -8,7 +8,7 @@ import {buildLegacyRecoveryPlan,inspectPartialJournal} from '../scripts/v3-recov
 import {processV3ImportedImages} from '../scripts/v3-eagle-import.mjs';
 import {openFingerprintDatabase,makeIndexRows,assertFingerprintInventory,refreshFingerprintIndex} from '../scripts/v3-fingerprint.mjs';
 import {loadJob} from '../scripts/v3-job-state.mjs';
-import {deriveHistoricalSources,loadHistoricalSourceEvidence,historicalEvidencePath} from '../scripts/historical-source-evidence.mjs';
+import {deriveHistoricalSources,loadHistoricalSourceEvidence,historicalEvidencePath,assertCompletedHistoricalJob} from '../scripts/historical-source-evidence.mjs';
 import {makeMap,saveMap,loadMap,compactMap} from '../scripts/eagle-product-map.mjs';
 import {readCurrentEagleProduct} from '../scripts/eagle-current.mjs';
 import {planEagleStitch} from '../scripts/stitch-eagle-core.mjs';
@@ -228,6 +228,9 @@ tSql('historical noncontent preserves unknown request history and never fetches,
  const map=makeMap(productId,result.images,{libraryPath:f.libraryPath,folders:{main,detail},exclusions:x.evidence.exclusions});
  assert.equal(map.slots.length,3);assert.equal(map.status,'complete');assert.deepEqual(compactMap(map,'detail').items,[[1,'NEWDETAIL123']]);
  saveMap(f.root,map);assert.equal(loadMap(f.root,productId,x.r.images).slots[1].resolution,'excluded_noncontent');
+ assert.equal(assertCompletedHistoricalJob(f.root,result.job,map),true);
+ const invalidJob=structuredClone(result.job);invalidJob.events++;
+ assert.throws(()=>assertCompletedHistoricalJob(f.root,invalidJob,map),/ledger\/snapshot count mismatch/);
  assert.ok(readFileSync(x.path).equals(x.original));
  const folderTree=[{id:'ROOTFOLDER123',name:'天猫批量采集_2026-11-19',children:[{id:'PRODUCTFOLDER123',name:productId,children:[{id:main,name:'主图'},{id:detail,name:'详情页'}]}]}];
  const rpc=async(n,a)=>n==='folder_get'?folderTree:[...f.records.values()].filter(row=>row.folders.includes(a.folders[0]));
@@ -240,6 +243,7 @@ tSql('historical noncontent preserves unknown request history and never fetches,
  const later=await readCurrentEagleProduct({rpc,productId,images:x.r.images,productMap:map,inspectFile});assert.equal(later.status,'partial');assert.ok(later.invalid.some(v=>v.reason==='excluded_source_now_has_physical_name'));
  const altered=structuredClone(x.record);altered.report.scan.excludedOnePixelDetails[0].width=2;writeFileSync(x.evidencePath,JSON.stringify(altered));
  assert.throws(()=>loadMap(f.root,productId,x.r.images),/digest mismatch/);
+ assert.throws(()=>assertCompletedHistoricalJob(f.root,result.job,map),/digest mismatch/);
 });
 tSql('historical content without a unique existing target match remains blocked after source observation',async()=>{
  const f=setup(),x=historicalFixture(f,{excluded:false});

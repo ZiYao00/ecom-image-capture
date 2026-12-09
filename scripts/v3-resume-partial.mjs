@@ -29,7 +29,7 @@ if(!['--check','--apply'].includes(mode)||!/^[0-9]{8,16}$/.test(id||'')||argv.le
   throw Error('Usage: v3-resume-partial.mjs --check|--apply <productId> [originalTmallUrl]');
 const cfg=JSON.parse(readFileSync(join(root,'config','local.json'),'utf8'));
 if(!process.env.STITCH_FFPROBE&&cfg.ffprobeExecutablePath)process.env.STITCH_FFPROBE=cfg.ffprobeExecutablePath;
-if(cfg.v3Experimental!==true&&!recoveryOnly)throw Error('V3 experimental mode disabled');
+// The recovery engine is part of the normal production workflow.
 if(Number(process.versions.node.split('.')[0])<24)throw Error('Partial recovery requires Node >=24');
 const workflow=holdWorkflowLock(root);
 if(recoveryOnly&&!workflow.delegated)throw Error('Recovery-only must run under the explicit recovery coordinator');
@@ -139,7 +139,7 @@ try{
     if(delivery.status!=='complete')throw Error('Recorded storage-mode delivery incomplete');
     if(!process.env.STITCH_FFMPEG&&cfg.ffmpegExecutablePath)process.env.STITCH_FFMPEG=cfg.ffmpegExecutablePath;
     const stitch=await stitchEagleProduct({rpc:readRpc,productId:id,images:receipt.images,
-      rootName:cfg.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,width:750,apply:true,outputRoot:join(root,'data','stitch-eagle')});
+      rootName:cfg.eagleArchiveRootName||ECOM_ARCHIVE_ROOT,width:750,apply:true,outputRoot:join(root,'data','stitch-eagle'),fingerprints:{root,indexPath:args.indexPath,libraryPath:app.libraryPath}});
     if(!['complete','already_complete'].includes(stitch.status))
       throw Error('Recovered originals complete but long image needs review: '+stitch.status);
     let indexSync={status:'not_required'};

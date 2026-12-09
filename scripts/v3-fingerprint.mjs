@@ -134,7 +134,7 @@ export async function makeIndexRows(libraryPath,items,{maxInspect=null,onProgres
 
 export async function openFingerprintDatabase(file,{libraryPath}={}) {
   if(Number(process.versions.node.split('.')[0])<24)
-    throw Error('V3 fingerprint index requires Node >=24; V2 capture remains available with Node >=20.19');
+    throw Error('Fingerprint index requires Node >=24');
   const {DatabaseSync}=await import('node:sqlite');
   mkdirSync(resolve(file,'..'),{recursive:true});
   const db=new DatabaseSync(file);
@@ -285,14 +285,20 @@ export async function syncV3StitchPartsToIndex({indexPath,libraryPath,parts,getB
         throw Error('Stitch item physical proof is not verifiable: '+part.id);
       rows.push(record);
     }
-    const unique=new Set(rows.map(x=>x.id));
-    if(unique.size!==rows.length)throw Error('Duplicate stitch IDs');
-    const added=rows.filter(row=>!db.hasItemId(row.id));
+    const byPhysicalId=new Map();
+    for(const row of rows){
+      const old=byPhysicalId.get(row.id);
+      if(old&&JSON.stringify(old)!==JSON.stringify(row))throw Error('Inconsistent shared stitch item proof');
+      byPhysicalId.set(row.id,row);
+    }
+    const physicalRows=[...byPhysicalId.values()];
+    // Logical stitch slots may legitimately share one physical Eagle item.
+    const added=physicalRows.filter(row=>!db.hasItemId(row.id));
     const actual=await getLiveCount(),last=await listItems();
     const signature=x=>JSON.stringify(x.items.map(i=>[i.id,i.name,i.ext,i.width,i.height,i.isDeleted===true,(i.folders||[]).slice().sort()]).sort((a,b)=>a[0].localeCompare(b[0])));
     if(actual!==prior+added.length||actual!==first.total||last.total!==actual||last.items.length!==actual||signature(first)!==signature(last))
       throw Error('Eagle library count or membership changed outside the verified stitch items');
-    commitVerifiedIndexRows(db,rows,actual);
+    commitVerifiedIndexRows(db,physicalRows,actual);
     return {status:'synced',count:rows.length,added:added.length,libraryTotal:actual};
   }finally{db.close()}
 }

@@ -68,7 +68,7 @@ async function main(){
     throw Error('Registry SKU conflicts with original receipt');
   const completed=registry.status==='success'&&registry.workflowStatus==='complete';
   if(!completed){
-    if(Number(process.versions.node.split('.')[0])<24)throw Error('Recovery-only path requires Node >=24; default V2 capture is unchanged');
+    if(Number(process.versions.node.split('.')[0])<24)throw Error('Unified recovery requires Node >=24');
     if(receipt.captureVersion==='v3.1-experimental'){if(!job)throw Error('V3 durable job missing');}
     else {buildLegacyRecoveryPlan(receipt,original);if(!sourceUrl&&!job)throw Error('First V2 recovery requires original full URL');}
     if(job&&source&&job.url!==source.url)throw Error('Recovery URL conflicts with durable job identity');

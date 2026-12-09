@@ -170,6 +170,7 @@ export async function syncIndustryEagle(root,productId,{api=eagleWebAPI,rpc=null
   if(record.workflowStatus!=='complete')
     return{status:'pending_long_image',productId};
   const verified=verifyRepresentative(root,productId);
+   if(verified.reused===true)return {status:'skipped_shared_long_image',productId,representativeId:verified.itemId,reason:'Shared physical image metadata belongs to the original item'};
   const cfg=JSON.parse(readFileSync(join(root,'config','local.json'),'utf8'));
   const call=rpc||(async(name,args)=>eagleArchiveRpc(cfg.eagleMcpUrl,name,args));
   const eagle=await call('get_app_info',{});

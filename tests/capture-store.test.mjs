@@ -53,7 +53,9 @@ test('independent Node processes cannot lose JSON updates',async()=>{
    p.once('exit',code=>code===0?yes():no(Error(id+': '+err.slice(0,300))));
   });
   const ids=Array.from({length:7},(_,i)=>String(230000000000+i));
-  await Promise.all(ids.map(run));
+  const outcomes=await Promise.allSettled(ids.map(run));
+   const failures=outcomes.filter(x=>x.status==='rejected');
+   assert.equal(failures.length,0,failures.map(x=>String(x.reason)).join('\n'));
   assert.equal(Object.keys(readRegistry(dir).products).length,7);
  }finally{clean(dir)}
 });

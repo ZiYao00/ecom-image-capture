@@ -60,8 +60,8 @@ Profile 内 .ecom-browser/ 保存 browser-instance.json 和 launch.lock。跨源
 | ffmpegExecutablePath / ffprobeExecutablePath | 本机已安装程序路径，用于自动及手动长图 |
 | sharedPython | 可选共享图像工具 Python 路径（如 Pillow/NumPy 检查），不是 OCR 环境选择 |
 | ocrPython | 可选 RapidOCR Python；默认 runtime/ocr/.venv/Scripts/python.exe；shared 旧环境有兼容回退 |
-| v3Experimental | 未设置即关闭；Node 24+ 且显式 true 才可执行 V3 采集/批次 |
-| browserResponseFallback | 默认 false；V2 的受控浏览器原始响应试验，不是普通采集的自动下载替代方案 |
+| v3Experimental | 旧配置兼容保留但忽略；0.3.0 统一 Node 24+ 精确字节采集，不需要开关 |
+| browserResponseFallback | 旧配置兼容保留但不启用日常写入；仅显式只读浏览器响应诊断 |
 
 输出路径优先级：命令显式参数 > ECOM_OUTPUT_ROOT > 本机 outputRoot > 项目 output/。旧商品使用登记的原输出路径。copy/eagle 变化不迁移或删除已有素材。日常使用详见 [用户手册](../docs/USER-GUIDE.md)。
 

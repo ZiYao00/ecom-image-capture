@@ -2,7 +2,44 @@
 
 The project uses Semantic Versioning for public tags. Version labels describe **publication readiness**, not guarantees that every Tmall page will be accessible.
 
-## [Unreleased]
+## Full-capability Agent Skill (unreleased routing update)
+
+- Expand the single project Skill into six intent domains; maintain a machine-readable registry for all CLI dispatcher commands and documented user-facing helper entries. Add registry/CLI, documentation, permissions and platform boundary coverage tests. Keep direct capture URL validation separate from platform-independent existing local assets. Provide a ChatGPT web distribution from the same source; private machine routing belongs only in the private package. No capture engine, plugin, dependencies or CLI version changes.
+- Local closeout: 36/36 CLI dispatcher commands and 9 documented helper/GUI/maintenance routes registered; five new coverage tests passed; 358/358 full regression, capture self-test, and public-source audit 162/162 passed. Real local and Eagle product share preflight passed. The workspace Skill was discovered and loaded; the private ChatGPT web ZIP passed archive CRC and all four shared source-file SHA-256 comparisons. These checks do not prove new-chat automatic triggering, nonempty native Eagle selection, live collection on additional platform URLs, or a new public mobile session. No release or cross-PC synchronization is implied.
+
+## Mobile detail sharing (unreleased CLI feature)
+
+- Add `ecom share` for local detail slices, verified Eagle product IDs, explicit Eagle detail folder IDs and unambiguous current Eagle selection. Strict order checking, responsive standalone HTML, stored ZIP with independent byte readback, preserved GIF/WebP and unique private output. Optional Windows desktop launch; manual upload only.
+- Project-scoped `ecom-image-capture` Skill provides explicit aliases and intent-based routes; single maintained source, separate validated Skill package, no global installation. PC2 verified local 50-slice/27-GIF ZIP and live Eagle 27-slice/12-GIF ZIP via both product and folder IDs. Explorer selected the generated ZIP; browser launch was requested, not observed. Live empty selection fails safely; nonempty native selection and new hosted mobile link remain separate acceptance items. 353/353 project tests passed before closeout; public source audit passed. No capture-engine, plugin, dependency or CLI version change.
+
+## [Preview plugin 0.4.3] - 2026-12-07 (local behavior patch)
+
+- Resolve preview source per identified Eagle product: prefer original detail slices, fall back to stitched long images only when slices are confirmed absent. Apply the same policy to right-click/load, verified Eagle drops and category navigation; preserve mapping validation, GIF/WebP, long-image families, local preview and root-folder location.
+- Report fallback and actual preview mode; invalid mappings, ambiguous folders and transport errors do not silently select stitched images. PC2 full regression 362/362 and public-source audit 162/162 passed. All three members of the built 0.4.3 package match the source files byte for byte; 0.4.2 rollback package retained. Windows file-association installer launch succeeded, but installed-version readback and native Eagle window acceptance remain unverified. CLI version remains 0.3.0.
+
+## [Preview plugin 0.4.2] - 2026-12-04 (local UI patch)
+
+- Rename the local source section to 加载本地切片; unify all four source action labels at 14px/700 and section headings at 13px/700. Use distinct blue, green and amber gradients plus a lavender dashed drop zone; retain all preview behavior.
+- PC2 installation verified against the 0.4.2 package; 47/47 targeted tests and 15 Chromium UI checks passed. Native Eagle window acceptance remains open. CLI version remains 0.3.0; no formal release.
+
+## [Preview plugin 0.4.1] - 2026-12-04 (local UI patch)
+
+- Separate Eagle library and local slice sources; distinguish direct path loading (green), folder selection (amber), Eagle loading (blue) and drag-and-drop (neutral dashed area) with icons and spacing. Keep the existing loading and ordering logic unchanged.
+
+## [Preview plugin 0.4.0] - 2026-12-04 (local candidate)
+
+- Consolidated preview sources into `eagle-plugin/index.html`; packaging reads the canonical page directly. Retired obsolete root HTML files, updated source allowlist, tests and documentation.
+- Added Windows folder-path loading and native picker in the Eagle host, multi-interface folder/file drops, local natural/digit/reverse/manual ordering, visible error feedback and race-safe local source switching. Standalone browser mode remains user-authorized folder selection/drop only.
+- No capture-engine, storage, dependency or CLI version changes. Original images and Eagle product mappings are preserved; native host acceptance is tracked separately.
+
+## [0.3.0] - 2026-12-04 (local candidate)
+
+- Unified normal capture, batch and zero-write navigation recovery into one exact-byte SHA-256 engine; automatic library-bound index initialization and refresh, single-intent import, explicit verified reuse of original images and finished long images. Retired the V2 new-capture path, experimental switch and old prior-isolation option; preserve historical records and compatible recovery. Require Node 24+.
+- Preserve multiple logical positions with the same Eagle itemId, old names and associations; share long-image entities through persistent logical mapping. Mobile preview plugin 0.3.0 includes navigation and long-image mapping fixes. Bounded recovery, workflow locks and independent delivery verification are retained.
+- PC2 real isolated Eagle test: two synthetic products, 8 logical positions including long images, 4 physical entities, 4/4 second-product reuse, zero additional item/add calls for the second product. Production library restored to 3521 visible items; incremental index verified 3469 eligible image files, 0 unavailable. No new real Tmall product or PC1 end-to-end acceptance claimed for this candidate.
+- Follow-up read-only audit: all 48 previously complete registry entries passed live verification (1,880 original logical positions; long-image and delivery checks passed). Seventeen older entries remain under separate reconciliation, not evidence of new-engine failures. Regression 335/335 and public audit 156/156 passed. The English README now matches the unified Node 24+ contract. Remaining acceptance gates are recorded in the release guide; no stable-release or cross-host acceptance claim.
+
+## [Unreleased] (historical development notes before 0.3.0 consolidation)
 
 - Standardize the public documentation: concise bilingual entry pages, standalone user guide, installation/upgrade/uninstall, local data ownership and configuration, focused Agent rules, and explicit release gates. Align CLI help with retired industry smart folders, clarify serial workflow and optional automatic long-image dependencies. No change to default capture engine, storage mode, dependencies, or version numbers. Earlier dated acceptance notes below are historical evidence, not current release approval.
 

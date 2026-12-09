@@ -9,7 +9,7 @@
 | 依赖 | 要求与用途 |
 |---|---|
 | Windows | 当前支持的运行平台 |
-| [Node.js](https://nodejs.org/) | 20.19+；CI 使用 22/24；V3 和统一历史恢复需要 24+ |
+| [Node.js](https://nodejs.org/) | 24+；统一采集及历史恢复使用 Node 24+，CI 使用 24 |
 | [Google Chrome](https://www.google.com/chrome/) | 已安装桌面版；使用独立浏览器登录环境 |
 | Eagle + [官方 MCP Server](https://community-cn.eagle.cool/plugin/mcp-server) | Eagle 4.0 Build 12+；已验证 MCP 0.3.1；打开自己的素材库并启用 MCP |
 | FFmpeg/FFprobe（可选） | 自动/手动长图需要；动画 WebP 需验证解码能力 |

@@ -63,6 +63,12 @@ export async function withShortLock(root,doWork,{timeoutMs=12000,recoveryOptions
  while(true){
   try{mkdirSync(dir);break}
   catch(e){
+   // Windows may report EPERM during a competing directory release.
+   // Wait only to acquire the lock; never infer ownership or replay the work.
+   if(process.platform==='win32'&&e.code==='EPERM'){
+     if(Date.now()-started>=timeoutMs)throw e;
+     await wait(20+Math.floor(Math.random()*30));continue;
+   }
    if(e.code!=='EEXIST')throw e;
    const state=inspectLock(root,'registry',recoveryOptions);
    if(state.status==='stale'){

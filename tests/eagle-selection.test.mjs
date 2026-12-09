@@ -5,7 +5,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const source=readFileSync(join(root,'html3.html'),'utf8');
+const source=readFileSync(join(root,'eagle-plugin','index.html'),'utf8');
 const start=source.indexOf('  const eaglePattern=');
 const stop=source.indexOf('  function displayEagleItems(',start);
 assert.ok(start>0&&stop>start,'Eagle helper block available');
@@ -104,9 +104,10 @@ test('mapped folder does not ignore a missing Eagle asset',async()=>{
  })+'\n[/ECOM-PRODUCT-MAP-V1]';
  const m=mock({selectedFolders:[{id:folderId,name:'详情页'}],extra:[item(product,1)],
   folderDescription:metadata});
- const choice=await m.chooseEagleDetailItems();
- assert.throws(()=>m.filterEagleDetailRows(choice.items,choice.productId,choice.folderId,choice.folderMap),
-  /不存在或未关联/);
+ // Source selection now verifies slice viability before any fallback or rendering.
+ await assert.rejects(()=>m.chooseEagleDetailItems(),/不存在或未关联/);
+ assert.equal(m.calls.length,1);
+ assert.deepEqual([...m.calls[0].folders],[folderId]);
 });
 
 test('selected product parent folder finds details and scopes to its ID',async()=>{

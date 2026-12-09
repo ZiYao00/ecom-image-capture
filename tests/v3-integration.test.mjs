@@ -5,7 +5,7 @@ import{tmpdir}from'node:os';
 import{join}from'node:path';
 import{createHash}from'node:crypto';
 import{openFingerprintDatabase,makeIndexRows}from'../scripts/v3-fingerprint.mjs';
-import{processV3ImportedImages}from'../scripts/v3-eagle-import.mjs';
+import{processV3ImportedImages,createV3LongDelivery}from'../scripts/v3-eagle-import.mjs';
 import{loadJob,createJob,createStoredJob,recordJobEvent}from'../scripts/v3-job-state.mjs';
 import{saveCacheFile}from'../scripts/v3-prefetch.mjs';
 import{v3WebReadItems}from'../scripts/v3-web-readback.mjs';
@@ -73,6 +73,39 @@ testSqlite('V3 full mocked capture creates one new Eagle item, verifies it, upda
   const db=await openFingerprintDatabase(indexPath,{libraryPath:library});
   try{assert.equal(db.lookup(digest)[0].id,'NEWITEM12345');assert.equal(Number(db.info().libraryItemTotal),1)}
   finally{db.close()}
+});
+testSqlite('V3 long delivery imports the first verified bytes once and links the same bytes to subsequent logical owners',async()=>{
+  const project=root(),library=join(project,'eagle');mkdirSync(library,{recursive:true});
+  const indexPath=await openIndex(project,library,[],0);
+  const jpeg=Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9','hex');
+  const stage=join(project,'part.jpg');writeFileSync(stage,jpeg);
+  const hash=createHash('sha256').update(jpeg).digest('hex');
+  const part={file:stage,name:'Tmall-'+id+'-detail-long-750w',width:750,height:1500,bytes:jpeg.length,sha256:hash};
+  let member=null,imports=0,links=0,intents=[],acks=[];
+  const delivery=createV3LongDelivery({root:project,libraryPath:library,indexPath,
+    listItems:async()=>({items:member?[member]:[],total:member?1:0}),checkLibrary:async()=>member?1:0,
+    getById:async id=>member?.id===id?member:null,
+    getVisibleItem:async(id,{folderId:f})=>member?.id===id&&(!f||member.folders.includes(f))?member:null,verificationDelays:[0,0],
+    linkFolders:async(ids,folders)=>{links++;assert.deepEqual(ids,[member.id]);member={...member,folders:[...member.folders,...folders]}},
+    importLocal:async({path,name,folder})=>{
+      imports++;assert.equal(intents.at(-1).kind,'import');
+      const assetId='LONGITEM12345',dir=join(library,'images',assetId+'.info');mkdirSync(dir,{recursive:true});
+      writeFileSync(join(dir,name+'.jpg'),readFileSync(path));member={id:assetId,name,ext:'jpg',width:750,height:1500,isDeleted:false,folders:[folder]};
+      writeFileSync(join(dir,'metadata.json'),JSON.stringify(member));return assetId;
+    }
+  });
+  const run=(p,folderId)=>delivery({part:p,folderId,recordIntent:v=>intents.push(v),recordAck:id=>acks.push(id)});
+  const first=await run(part,'PRODUCTFIRST123');
+  const second=await run({...part,name:'Tmall-123456789012-detail-long-750w'},'PRODUCTSECOND123');
+  const third=await run({...part,name:'Tmall-123456789012-detail-long-750w'},'PRODUCTSECOND123');
+  assert.equal(first.reused,false);assert.equal(second.reused,true);assert.equal(third.reused,true);
+  assert.equal(imports,1);assert.equal(links,1);assert.equal(acks.length,1);
+  assert.equal(member.name,part.name);assert.deepEqual(member.folders,['PRODUCTFIRST123','PRODUCTSECOND123']);
+  assert.equal(second.id,first.id);assert.equal(second.sha256,hash);
+  assert.deepEqual(intents.map(x=>x.kind),['import','reuse','reuse']);
+  writeFileSync(stage,'changed bytes');
+  await assert.rejects(()=>run(part,'PRODUCTTHIRD123'),/Rendered long image changed/);
+  assert.equal(imports,1);assert.equal(links,1);assert.equal(intents.length,3);
 });
 testSqlite('V3 uncertain item_add stops after one attempt and forbids a second run',async()=>{
   const project=root(),library=join(project,'eagle');mkdirSync(library,{recursive:true});

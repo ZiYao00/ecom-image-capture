@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Build an Eagle window plugin from html3.html without network dependencies.
-// The source of truth for the UI is html3.html; generated index.html stays inside eagle-plugin/.
+// Package the canonical eagle-plugin/index.html directly, without copying or compiling it.
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,11 +8,10 @@ import {deflateSync} from 'node:zlib';
 const root=resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const plugin=join(root,'eagle-plugin');
 const manifest=JSON.parse(readFileSync(join(plugin,'manifest.json'),'utf8'));
-const html=readFileSync(join(root,'html3.html'));
+const html=readFileSync(join(plugin,'index.html'));
 if(!html.toString('utf8').includes('chooseEagleDetailItems') || manifest.main?.url!=='index.html')
   throw Error('Eagle plugin source / manifest is not ready');
 mkdirSync(plugin,{recursive:true});
-writeFileSync(join(plugin,'index.html'),html);
 
 const width=128,height=128;
 const pixels=Buffer.alloc((1+width*4)*height);

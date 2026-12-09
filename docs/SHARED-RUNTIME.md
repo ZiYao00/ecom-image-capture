@@ -39,3 +39,23 @@ node --test tests/*.test.mjs
 ```
 
 真实导入必须通过 Eagle 回读实体文件、宽高、SHA-256、目标文件夹关联；如 Eagle 返回 ID 但缺少实体文件，保留状态并停止自动重复提交。
+
+## 5. Agent 辅助智能详情页解析
+
+新增统一入口 `ecom detail-analyze`。复用配置好的隔离 OCR Python（与旧 OCR 相同优先级），`check` 实际检查 RapidOCR、ONNX Runtime、OpenCV、Pillow、NumPy；缺失时停止该能力，不影响采集，不自动安装。
+
+```powershell
+node scripts/ecom.mjs detail-analyze check
+node scripts/ecom.mjs detail-analyze start --run analysis-001 --product <商品ID>
+# 或 --source "<明确的绝对路径静态长图>"（不同时指定 product）
+node scripts/ecom.mjs detail-analyze advance --run analysis-001
+node scripts/ecom.mjs detail-analyze status --run analysis-001
+```
+
+1. start 只读核验唯一已存在长图；商品模式核验实时 Eagle 成员、原回执和物理哈希，支持已证明的同库重命名。不得自动采集、重拼或导入。显式静态图片输入不依赖 Eagle。
+2. 返回 segmentation_provider_required 时，实际看 overview 与重叠窗口；按 segmentation-proposal-template.json 在返回 proposal 路径创建来源绑定提案（schema=1，实际 provider，商品ID/SHA，原图 y/lo/hi/reason）。按独立版式模块，不按固定高度。advance 执行安全校准、无损裁切和 OCR。
+3. 返回 copy_provider_required 时，查看 request.json、PROVIDER-GUIDE.md、proposal-template.json、evidence/ocr-index.txt、原始分屏及标框图。按视觉阅读顺序、文案层级、卖点强调/描述归组，原 OCR ID 恰好归属一次；纠错或补录只根据可见证据，疑点保留，重复文字按每次出现角色判断。创建返回路径的 semantic-proposals.json，advance 同一 run。
+4. candidate_complete 表示 Agent 辅助报告完成；返回 report/repeat_review 路径，含完整/核心 TXT、结构化 JSON、HTML 和原始证据。实际状态与哈希验证后交付，不把人工准确率未测说成达标。status 只读；若中断或 batch_in_progress，先回读同一 run，不重新提交。已完成同 run 短路；跨 run 精确身份复用分屏/OCR，语义提案保持本 run。
+5. 批量：`detail-analyze batch --manifest <项目内JSON> --batch-action start|advance|status`，清单 schema=1、items 每项 run 与 product 或绝对 source。串行失败隔离，整批/单 run 互斥；每件仍需真实宿主视觉提案。历史 run（旧运行脚本仍在本机时）可直接 status/advance；新运行与旧运行不要混在一份清单。新运行数据在 runtime/detail-analysis，报告 output/detail-analysis/pilot/<run>，原候选及旧 OCR 不改。禁止把用户图片、输出与回执收入源码包。
+
+本机可用阶段，不宣称无人值守 VLM 或独立人工准确率通过。人工盲标与公开发行验收后置；报告会标注 human_verified=false。缺少视觉能力时停在 provider_required，不伪造提案。
