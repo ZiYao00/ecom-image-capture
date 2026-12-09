@@ -29,13 +29,14 @@ export function inspectLock(root,key,{now=Date.now(),minAgeMs=15000,checkPid=pro
    throw Error('Invalid owner PID, token or timestamp');
   // Date.now() is integer milliseconds; NTFS birthtime may contain a fractional millisecond.
    ageMs=now-Math.max(date,Math.floor(dirStat.birthtimeMs||0));
-  if(!Number.isFinite(ageMs)||ageMs<0)throw Error('Lock age is not verifiable');
+  // A small future timestamp may describe a live owner, but never an aged lock.
+  if(!Number.isFinite(ageMs)||ageMs < -2000)throw Error('Lock age is not verifiable');
  }catch(e){
   return {key,status:'unknown',reason:'Cannot verify lock owner metadata: '+e.message};
  }
  const liveness=owner.pid===process.pid?'alive':checkPid(owner.pid);
  const status=liveness==='alive'?'active':
-   liveness==='dead'&&ageMs>=minAgeMs?'stale':'unknown';
+   liveness==='dead'&&ageMs>=Math.max(0,minAgeMs)?'stale':'unknown';
  return {key,status,pid:owner.pid,token:owner.token,
   startedAt:owner.startedAt,ageMs:Math.floor(ageMs),
   ...(status==='unknown'?{reason:liveness==='dead'?'Dead PID, but lock is too new':'PID liveness is unknown'}:{})};
